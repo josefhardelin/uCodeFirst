@@ -1,0 +1,459 @@
+using uCodeFirst.DataTypes.Bases;
+using uCodeFirst.Importer;
+using uCodeFirst.Importer.Generation;
+using uCodeFirst.Importer.USync;
+using uCodeFirst.Importer.Verification;
+
+namespace uCodeFirst.Tests.Importer;
+
+// End to end over a small site in ModelsBuilder + uSync v17 shape: a page composing an element-type mixin (the
+// ModelsBuilder "ISeoMixin" + "SeoMixin" pair), nested and top-level groups, an ungrouped property, allowed
+// children, a ready-made and a package data type, a media model, dictionary items and uSync delete markers.
+[TestFixture]
+public class ImporterTests
+{
+    private const string HomeKey = "11111111-0000-0000-0000-000000000001";
+    private const string SeoKey = "11111111-0000-0000-0000-000000000002";
+    private const string NewsKey = "11111111-0000-0000-0000-000000000003";
+    private const string TextstringKey = "22222222-0000-0000-0000-000000000001";
+    private const string PickerKey = "22222222-0000-0000-0000-000000000002";
+
+    private string _root = null!;
+    private ImportResult _result = null!;
+
+    private string Output => Path.Combine(_root, "out");
+
+    [SetUp]
+    public void SetUp()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "ucodefirst-importer-" + Guid.NewGuid().ToString("N"));
+        var contentTypes = Directory.CreateDirectory(Path.Combine(_root, "uSync", "v17", "ContentTypes")).FullName;
+        var dataTypes = Directory.CreateDirectory(Path.Combine(_root, "uSync", "v17", "DataTypes")).FullName;
+        var models = Directory.CreateDirectory(Path.Combine(_root, "models")).FullName;
+        var dictionary = Directory.CreateDirectory(Path.Combine(_root, "uSync", "v17", "Dictionary")).FullName;
+
+        File.WriteAllText(Path.Combine(contentTypes, "home.config"), HomeConfig);
+        File.WriteAllText(Path.Combine(contentTypes, "seomixin.config"), SeoMixinConfig);
+        File.WriteAllText(Path.Combine(contentTypes, "newsitem.config"), NewsItemConfig);
+        File.WriteAllText(Path.Combine(contentTypes, "old.config"), """<?xml version="1.0" encoding="utf-8"?><Empty Key="11111111-0000-0000-0000-0000000000ff" Alias="old" Change="Delete" />""");
+        File.WriteAllText(Path.Combine(dataTypes, "textstring.config"), DataTypeConfig(TextstringKey, "Textstring", "Umbraco.TextBox", "Umb.PropertyEditorUi.TextBox", "{}"));
+        File.WriteAllText(Path.Combine(dataTypes, "picker.config"), DataTypeConfig(PickerKey, "Intro Picker", "Acme.Picker", "Acme.PropertyEditorUi.Picker", """{ "multiple": false, "types": [ "image", "document" ], "limit": 1.5 }"""));
+        File.WriteAllText(Path.Combine(dataTypes, "unused.config"), DataTypeConfig("22222222-0000-0000-0000-000000000009", "Unused", "Umbraco.TextBox", "Umb.PropertyEditorUi.TextBox", "{}"));
+
+        File.WriteAllText(Path.Combine(dictionary, "readmore.config"), DictionaryConfig("Read more", parent: null));
+        File.WriteAllText(Path.Combine(dictionary, "buttons.config"), DictionaryConfig("Buttons", parent: null));
+        File.WriteAllText(Path.Combine(dictionary, "submit.config"), DictionaryConfig("Submit", parent: "Buttons"));
+        // Spells the same C# name as its parent class — which a member can't have (CS0542).
+        File.WriteAllText(Path.Combine(dictionary, "buttonsbang.config"), DictionaryConfig("Buttons!", parent: "Buttons"));
+        File.WriteAllText(Path.Combine(dictionary, "gone.config"), """<?xml version="1.0" encoding="utf-8"?><Empty Key="33333333-0000-0000-0000-0000000000ff" Alias="Gone" Change="Delete" />""");
+
+        File.WriteAllText(Path.Combine(models, "Home.generated.cs"), HomeModel);
+        File.WriteAllText(Path.Combine(models, "SeoMixin.generated.cs"), SeoMixinModel);
+        File.WriteAllText(Path.Combine(models, "NewsItem.generated.cs"), NewsItemModel);
+        File.WriteAllText(Path.Combine(models, "Image.generated.cs"), ImageModel);
+
+        // Pointed at uSync/ rather than uSync/v17 on purpose: the importer finds the versioned folder itself.
+        _result = uCodeFirst.Importer.Importer.Run(new ImportOptions(Path.Combine(_root, "uSync"), models, Output));
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        if (Directory.Exists(_root))
+            Directory.Delete(_root, recursive: true);
+    }
+
+    private VerificationResult Verify() => RoundTripVerifier.Verify(
+        Output,
+        _result.USyncContentTypes.Where(c => !_result.ContentTypesWithoutModel.Contains(c.Alias)).ToList(),
+        _result.USyncDataTypes,
+        _result.USyncDictionaryItems);
+
+    private string Read(string relativePath) => File.ReadAllText(Path.Combine(Output, relativePath));
+
+    [Test]
+    public void Run_ImportsContentTypesAndUsedDataTypes_AndCopiesOtherModelsVerbatim()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(_result.DocumentTypes, Is.EqualTo(2));
+            Assert.That(_result.ElementTypes, Is.EqualTo(1));
+            Assert.That(_result.ModelFilesWritten, Is.EquivalentTo(new[] { "Home.cs", "SeoMixin.cs", "NewsItem.cs" }));
+            Assert.That(_result.CopiedVerbatim, Is.EqualTo(new[] { "Image.generated.cs" }));
+            Assert.That(Read("Models/Image.generated.cs"), Is.EqualTo(ImageModel));
+            Assert.That(_result.DataTypes.Select(d => d.Source.Name), Is.EquivalentTo(new[] { "Textstring", "Intro Picker" }), "Unused data types aren't generated.");
+            Assert.That(_result.Warnings, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Run_Output_CompilesScansAndMatchesUSync()
+    {
+        var verification = Verify();
+
+        Assert.That(verification.Findings, Is.Empty, () => string.Join("\n", verification.Findings));
+        Assert.That(verification.ContentTypes, Is.EqualTo(3));
+        Assert.That(verification.Properties, Is.EqualTo(6));
+        Assert.That(verification.DictionaryItems, Is.EqualTo(4));
+    }
+
+    [Test]
+    public void Run_Dictionary_DeclaresKeysAndHierarchyWithRealKeysAsValues()
+    {
+        var keys = Read("Dictionary/DictionaryKeys.cs");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(keys, Does.Contain("[DictionaryItem]\n    public const string ReadMore = \"Read more\";"));
+            Assert.That(keys, Does.Contain("    public static class Buttons\n    {"), "A parent item is a nested class; no Alias needed when its name is its key.");
+            Assert.That(keys, Does.Contain("public const string Key = \"Buttons\";"));
+            Assert.That(keys, Does.Contain("[DictionaryItem]\n        public const string Submit = nameof(Submit);"));
+            Assert.That(keys, Does.Contain("public const string Buttons2 = \"Buttons!\";"));
+            Assert.That(keys, Does.Not.Contain("Gone"));
+        });
+    }
+
+    [Test]
+    public void Verify_DictionaryItemMissingFromOutput_IsReported()
+    {
+        var keys = Path.Combine(Output, "Dictionary", "DictionaryKeys.cs");
+        File.WriteAllText(keys, File.ReadAllText(keys).Replace("\"Read more\"", "\"Read less\""));
+
+        var findings = Verify().Findings;
+
+        Assert.That(findings, Has.Some.Contains("dictionary: 'Read more' isn't declared in code"));
+        Assert.That(findings, Has.Some.Contains("dictionary: 'Read less' is declared in code but isn't in uSync"));
+    }
+
+    [Test]
+    public void Verify_EditedOutput_ReportsTheDifference()
+    {
+        var home = Path.Combine(Output, "Models", "Home.cs");
+        File.WriteAllText(home, File.ReadAllText(home).Replace("Name = \"Intro text\"", "Name = \"Intro\""));
+
+        Assert.That(Verify().Findings, Has.Some.Contains("home.intro: name is 'Intro' in code, 'Intro text' in uSync"));
+    }
+
+    [Test]
+    public void Run_ModelFile_KeepsModelsBuilderCodeAndAddsAttributes()
+    {
+        var home = Read("Models/Home.cs");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(home, Does.Not.Contain("<auto-generated"), "Analyzers skip generated code.");
+            Assert.That(home, Does.Contain("#nullable disable"));
+            Assert.That(home, Does.Contain("using uCodeFirst.Attributes;"));
+            Assert.That(home, Does.Contain("[AllowedChildren(typeof(NewsItem))]"));
+            Assert.That(home, Does.Contain("\t\t[Group(\"Hero Text\", SortOrder: 1, Tab = \"Hero\")]\n\t\t[IntroPickerDataType(Name = \"Intro text\", ValidationRegex = \"^.{0,200}$\", LabelOnTop = true)]\n\t\t[ImplementPropertyType(\"intro\")]"));
+            Assert.That(home, Does.Contain("[Group(Groups.None, SortOrder: 2)]"));
+            Assert.That(home, Does.Contain("using uCodeFirst;"));
+            Assert.That(home, Does.Contain("[PropertyGroup(\"Meta\", SortOrder = 3, IsGroup = true)]"));
+            Assert.That(home, Does.Contain("public virtual string Heading => this.Value<string>(_publishedValueFallback, \"heading\");"));
+            Assert.That(Read("Models/SeoMixin.cs"), Does.Contain("[CompositionOf(typeof(SeoMixin))]\n\tpublic partial interface ISeoMixin"));
+        });
+    }
+
+    [Test]
+    public void Run_DataTypes_UseTypedBaseOnlyWhenItsDefaultsMatchExactly()
+    {
+        var textstring = _result.DataTypes.Single(d => d.Source.Name == "Textstring");
+        var picker = _result.DataTypes.Single(d => d.Source.Name == "Intro Picker");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(textstring.TypedBase, Is.EqualTo(typeof(TextStringDataType)));
+            Assert.That(textstring.ClassName, Is.EqualTo("TextstringDataType"));
+            Assert.That(picker.TypedBase, Is.Null);
+            Assert.That(Read("DataTypes/IntroPickerDataType.cs"), Does.Contain("public override string EditorAlias => \"Acme.Picker\";"));
+        });
+    }
+
+    [Test]
+    public void Run_NonEmptyOutputWithoutOverwrite_Throws()
+    {
+        var models = Path.Combine(_root, "models");
+
+        Assert.Throws<InvalidOperationException>(() => uCodeFirst.Importer.Importer.Run(new ImportOptions(Path.Combine(_root, "uSync"), models, Output)));
+        Assert.DoesNotThrow(() => uCodeFirst.Importer.Importer.Run(new ImportOptions(Path.Combine(_root, "uSync"), models, Output, Overwrite: true)));
+    }
+
+    [TestCase("Image DAM Picker", "ImageDAMPicker")]
+    [TestCase("True/false", "TrueFalse")]
+    [TestCase("Label (bigint)", "LabelBigint")]
+    [TestCase("1 column", "_1Column")]
+    public void ToPascalIdentifier_KeepsLettersAndStartsEachWordUpperCase(string name, string expected) =>
+        Assert.That(CSharp.ToPascalIdentifier(name), Is.EqualTo(expected));
+
+    [Test]
+    public void DataTypeGenerator_SameNameTwice_GetsDistinctClassNames()
+    {
+        var generated = new DataTypeGenerator("Site.DataTypes").Generate(
+        [
+            new USyncDataType(Guid.NewGuid(), "Tags", "Umbraco.Tags", "Umb.PropertyEditorUi.Tags", "{}", "a.config"),
+            new USyncDataType(Guid.NewGuid(), "tags", "Umbraco.Tags", "Umb.PropertyEditorUi.Tags", "{}", "b.config"),
+        ]);
+
+        Assert.That(generated.Select(g => g.ClassName), Is.EquivalentTo(new[] { "TagsDataType", "TagsDataType2" }));
+    }
+
+    // ---- Fixtures ---------------------------------------------------------------------------------------------
+
+    private static string DictionaryConfig(string itemKey, string? parent) => $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <Dictionary Key="{Guid.NewGuid()}" Alias="{itemKey}" Level="{(parent is null ? 1 : 2)}">
+          <Info>{(parent is null ? "" : $"<Parent>{parent}</Parent>")}</Info>
+          <Translations>
+            <Translation Language="en-US">{itemKey} (en)</Translation>
+          </Translations>
+        </Dictionary>
+        """;
+
+    private static string DataTypeConfig(string key, string name, string editor, string ui, string config) => $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <DataType Key="{key}" Alias="{name}" Level="1">
+          <Info>
+            <Name>{name}</Name>
+            <EditorAlias>{editor}</EditorAlias>
+            <EditorUIAlias>{ui}</EditorUIAlias>
+          </Info>
+          <Config><![CDATA[{config}]]></Config>
+        </DataType>
+        """;
+
+    private static string Property(string alias, string name, string dataType, string? tab, int sortOrder, string variations = "Nothing",
+        bool mandatory = false, string validation = "", string mandatoryMessage = "", bool labelOnTop = false) => $"""
+            <GenericProperty>
+              <Key>{Guid.NewGuid()}</Key>
+              <Name>{name}</Name>
+              <Alias>{alias}</Alias>
+              <Definition>{dataType}</Definition>
+              <Type>Whatever</Type>
+              <Mandatory>{mandatory.ToString().ToLowerInvariant()}</Mandatory>
+              <Validation>{validation}</Validation>
+              <Description><![CDATA[]]></Description>
+              <SortOrder>{sortOrder}</SortOrder>
+              {(tab is null ? "<Tab></Tab>" : $"<Tab Alias=\"{tab}\">x</Tab>")}
+              <Variations>{variations}</Variations>
+              <MandatoryMessage>{mandatoryMessage}</MandatoryMessage>
+              <ValidationRegExpMessage></ValidationRegExpMessage>
+              <LabelOnTop>{labelOnTop.ToString().ToLowerInvariant()}</LabelOnTop>
+            </GenericProperty>
+        """;
+
+    private static string Tab(string alias, string caption, string type, int sortOrder) => $"""
+            <Tab>
+              <Key>{Guid.NewGuid()}</Key>
+              <Caption>{caption}</Caption>
+              <Alias>{alias}</Alias>
+              <Type>{type}</Type>
+              <SortOrder>{sortOrder}</SortOrder>
+            </Tab>
+        """;
+
+    private static readonly string HomeConfig = $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <ContentType Key="{HomeKey}" Alias="home" Level="1">
+          <Info>
+            <Name>Home Page</Name>
+            <Icon>icon-home color-blue</Icon>
+            <Description></Description>
+            <AllowAtRoot>True</AllowAtRoot>
+            <ListView>00000000-0000-0000-0000-000000000000</ListView>
+            <Variations>Culture</Variations>
+            <IsElement>false</IsElement>
+            <HistoryCleanup>
+              <PreventCleanup>True</PreventCleanup>
+              <KeepAllVersionsNewerThanDays>7</KeepAllVersionsNewerThanDays>
+              <KeepLatestVersionPerDayForDays></KeepLatestVersionPerDayForDays>
+            </HistoryCleanup>
+            <Folder>Pages</Folder>
+            <Compositions>
+              <Composition Key="{SeoKey}">seoMixin</Composition>
+            </Compositions>
+            <DefaultTemplate>Home</DefaultTemplate>
+            <AllowedTemplates>
+              <Template Key="{Guid.NewGuid()}">Home</Template>
+            </AllowedTemplates>
+          </Info>
+          <Structure>
+            <ContentType Key="{NewsKey}" SortOrder="0">newsItem</ContentType>
+          </Structure>
+          <GenericProperties>
+        {Property("heading", "Heading", TextstringKey, "content", 0, "Culture", mandatory: true, mandatoryMessage: "Required")}
+        {Property("intro", "Intro text", PickerKey, "hero/heroText", 1, validation: "^.{0,200}$", labelOnTop: true)}
+        {Property("legacyNote", "Legacy note", TextstringKey, tab: null, 2)}
+        {Property("noIndex", "No index", TextstringKey, "meta", 0)}
+          </GenericProperties>
+          <Tabs>
+        {Tab("content", "Content", "Tab", 0)}
+        {Tab("hero", "Hero", "Tab", 5)}
+        {Tab("hero/heroText", "Hero Text", "Group", 0)}
+        {Tab("meta", "Meta", "Group", 3)}
+          </Tabs>
+        </ContentType>
+        """;
+
+    private static readonly string SeoMixinConfig = $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <ContentType Key="{SeoKey}" Alias="seoMixin" Level="1">
+          <Info>
+            <Name>SEO</Name>
+            <Icon>icon-search</Icon>
+            <AllowAtRoot>False</AllowAtRoot>
+            <ListView>00000000-0000-0000-0000-000000000000</ListView>
+            <Variations>Culture</Variations>
+            <IsElement>true</IsElement>
+            <Folder>Compositions</Folder>
+            <Compositions />
+            <AllowedTemplates />
+          </Info>
+          <Structure />
+          <GenericProperties>
+        {Property("metaTitle", "Meta Title", TextstringKey, "sEO", 0, "Culture")}
+          </GenericProperties>
+          <Tabs>
+        {Tab("sEO", "SEO", "Tab", 0)}
+          </Tabs>
+        </ContentType>
+        """;
+
+    private static readonly string NewsItemConfig = $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <ContentType Key="{NewsKey}" Alias="newsItem" Level="1">
+          <Info>
+            <Name>News Item</Name>
+            <Icon>icon-newspaper</Icon>
+            <AllowAtRoot>False</AllowAtRoot>
+            <ListView>00000000-0000-0000-0000-000000000000</ListView>
+            <Variations>Nothing</Variations>
+            <IsElement>false</IsElement>
+            <Folder>Pages/News</Folder>
+            <Compositions />
+            <AllowedTemplates />
+          </Info>
+          <Structure />
+          <GenericProperties>
+        {Property("body", "Body", TextstringKey, "content", 0)}
+          </GenericProperties>
+          <Tabs>
+        {Tab("content", "Content", "Tab", 0)}
+          </Tabs>
+        </ContentType>
+        """;
+
+    private const string Header = """
+        //------------------------------------------------------------------------------
+        // <auto-generated>
+        //   This code was generated by a tool.
+        //
+        //   Changes to this file will be lost if the code is regenerated.
+        // </auto-generated>
+        //------------------------------------------------------------------------------
+
+        using System;
+        using Umbraco.Cms.Core.Models.PublishedContent;
+        using Umbraco.Cms.Infrastructure.ModelsBuilder;
+        using Umbraco.Extensions;
+
+        """;
+
+    private static readonly string HomeModel = (Header + """
+        namespace Umbraco.Cms.Web.Common.PublishedModels
+        {
+        	/// <summary>Home Page</summary>
+        	[PublishedModel("home")]
+        	public partial class Home : PublishedContentModel, ISeoMixin
+        	{
+        		private IPublishedValueFallback _publishedValueFallback;
+
+        		public Home(IPublishedContent content, IPublishedValueFallback publishedValueFallback)
+        			: base(content, publishedValueFallback)
+        		{
+        			_publishedValueFallback = publishedValueFallback;
+        		}
+
+        		[ImplementPropertyType("heading")]
+        		public virtual string Heading => this.Value<string>(_publishedValueFallback, "heading");
+
+        		[ImplementPropertyType("intro")]
+        		public virtual string Intro => this.Value<string>(_publishedValueFallback, "intro");
+
+        		[ImplementPropertyType("legacyNote")]
+        		public virtual string LegacyNote => this.Value<string>(_publishedValueFallback, "legacyNote");
+
+        		[ImplementPropertyType("metaTitle")]
+        		public virtual string MetaTitle => global::Umbraco.Cms.Web.Common.PublishedModels.SeoMixin.GetMetaTitle(this, _publishedValueFallback);
+
+        		[ImplementPropertyType("noIndex")]
+        		public virtual string NoIndex => this.Value<string>(_publishedValueFallback, "noIndex");
+        	}
+        }
+
+        """).ReplaceLineEndings("\n");
+
+    private static readonly string SeoMixinModel = (Header + """
+        namespace Umbraco.Cms.Web.Common.PublishedModels
+        {
+        	// Mixin Content Type with alias "seoMixin"
+        	public partial interface ISeoMixin : IPublishedElement
+        	{
+        		string MetaTitle { get; }
+        	}
+
+        	[PublishedModel("seoMixin")]
+        	public partial class SeoMixin : PublishedElementModel, ISeoMixin
+        	{
+        		private IPublishedValueFallback _publishedValueFallback;
+
+        		public SeoMixin(IPublishedElement content, IPublishedValueFallback publishedValueFallback)
+        			: base(content, publishedValueFallback)
+        		{
+        			_publishedValueFallback = publishedValueFallback;
+        		}
+
+        		[ImplementPropertyType("metaTitle")]
+        		public virtual string MetaTitle => GetMetaTitle(this, _publishedValueFallback);
+
+        		public static string GetMetaTitle(ISeoMixin that, IPublishedValueFallback publishedValueFallback) => that.Value<string>(publishedValueFallback, "metaTitle");
+        	}
+        }
+
+        """).ReplaceLineEndings("\n");
+
+    private static readonly string NewsItemModel = (Header + """
+        namespace Umbraco.Cms.Web.Common.PublishedModels
+        {
+        	[PublishedModel("newsItem")]
+        	public partial class NewsItem : PublishedContentModel
+        	{
+        		private IPublishedValueFallback _publishedValueFallback;
+
+        		public NewsItem(IPublishedContent content, IPublishedValueFallback publishedValueFallback)
+        			: base(content, publishedValueFallback)
+        		{
+        			_publishedValueFallback = publishedValueFallback;
+        		}
+
+        		[ImplementPropertyType("body")]
+        		public virtual string Body => this.Value<string>(_publishedValueFallback, "body");
+        	}
+        }
+
+        """).ReplaceLineEndings("\n");
+
+    private static readonly string ImageModel = (Header + """
+        namespace Umbraco.Cms.Web.Common.PublishedModels
+        {
+        	[PublishedModel("Image")]
+        	public partial class Image : PublishedContentModel
+        	{
+        		public Image(IPublishedContent content, IPublishedValueFallback publishedValueFallback)
+        			: base(content, publishedValueFallback)
+        		{
+        		}
+        	}
+        }
+
+        """).ReplaceLineEndings("\n");
+}

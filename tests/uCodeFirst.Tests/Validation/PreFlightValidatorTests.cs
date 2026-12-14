@@ -502,4 +502,68 @@ public class PreFlightValidatorTests
 
         Assert.That(errors, Is.Empty);
     }
+    // --- [CompositionOf] and [PropertyGroup] ---------------------------------------------------------
+
+    [CompositionOf(typeof(NotADocumentTypeFixture))]
+    private interface IDanglingFaceFixture { }
+
+    [DocumentType(Name: "Dangling Face Implementer", Guid = "20000000-0000-0000-0000-0000000000f1")]
+    private sealed class DanglingFaceImplementerFixture : IDanglingFaceFixture { }
+
+    [Test]
+    public void CompositionOf_TargetWithoutDocumentOrElementTypeAttribute_ProducesError()
+    {
+        var def = Definition(typeof(DanglingFaceImplementerFixture), "danglingFace", Guid.Parse("20000000-0000-0000-0000-0000000000f1"));
+
+        var errors = new PreFlightValidator().Validate([def]);
+
+        Assert.That(errors, Has.Some.Contains("[CompositionOf]").And.Contains(nameof(NotADocumentTypeFixture)));
+    }
+
+    private static PropertyDefinition Nested(string alias, string group, string tab) =>
+        Property(alias, group) with { TabName = tab };
+
+    [Test]
+    public void PropertyGroup_MatchingAUsedTabOrGroup_IsValid()
+    {
+        var def = Definition(typeof(ValidChildFixture), "page", Guid.NewGuid(), [Property("a", "Content"), Nested("b", "Meta Tags", "SEO")]) with
+        {
+            GroupDeclarations = [new("Content", null, "main", -1, null), new("SEO", null, null, 2, null), new("Meta Tags", "SEO", null, 0, null)]
+        };
+
+        Assert.That(new PreFlightValidator().Validate([def]), Is.Empty);
+    }
+
+    [Test]
+    public void PropertyGroup_NotUsedByAnyProperty_ProducesError()
+    {
+        var def = Definition(typeof(ValidChildFixture), "page", Guid.NewGuid(), [Property("a", "Content")]) with
+        {
+            GroupDeclarations = [new("Meta Tags", null, null, 1, null)]
+        };
+
+        Assert.That(new PreFlightValidator().Validate([def]), Has.Some.Contains("[PropertyGroup] 'Meta Tags'").And.Contains("doesn't match"));
+    }
+
+    [Test]
+    public void PropertyGroup_DeclaredTwice_ProducesError()
+    {
+        var def = Definition(typeof(ValidChildFixture), "page", Guid.NewGuid(), [Property("a", "Content")]) with
+        {
+            GroupDeclarations = [new("Content", null, null, 1, null), new("Content", null, "other", 2, null)]
+        };
+
+        Assert.That(new PreFlightValidator().Validate([def]), Has.Some.Contains("declared more than once"));
+    }
+
+    [Test]
+    public void PropertyGroup_IsGroupOnATabContainingNestedGroups_ProducesError()
+    {
+        var def = Definition(typeof(ValidChildFixture), "page", Guid.NewGuid(), [Nested("b", "Meta Tags", "SEO")]) with
+        {
+            GroupDeclarations = [new("SEO", null, null, null, true)]
+        };
+
+        Assert.That(new PreFlightValidator().Validate([def]), Has.Some.Contains("IsGroup = true"));
+    }
 }

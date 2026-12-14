@@ -8,7 +8,9 @@ internal sealed class TypeSyncPlan
     public List<PrunedGroup> PrunedGroups { get; } = new();
 }
 
-internal sealed record PlanItem(string Alias, Guid Key);
+// Changes is the human-readable list of differences behind a ToUpdate entry (empty for ToCreate) — the same
+// list sync logs when it applies them.
+internal sealed record PlanItem(string Alias, Guid Key, IReadOnlyList<string>? Changes = null);
 
 internal sealed record PrunedProperty(string TypeAlias, string PropertyAlias);
 

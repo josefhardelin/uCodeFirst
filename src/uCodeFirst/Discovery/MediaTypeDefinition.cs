@@ -14,4 +14,5 @@ internal sealed record MediaTypeDefinition(
     IReadOnlyList<PropertyDefinition> Properties,
     IReadOnlyList<Guid> CompositionKeys,
     Guid? ParentKey,
-    bool IsContainer);
+    bool IsContainer,
+    IReadOnlyList<PropertyGroupDeclaration>? GroupDeclarations = null);

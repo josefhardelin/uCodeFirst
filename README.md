@@ -83,6 +83,7 @@ In `appsettings.json`, turn off ModelsBuilder — your classes are the models:
 ### 3. Register the package
 
 The package auto-registers via `CodeFirstComposer` (Umbraco's `IComposer` mechanism). Nothing extra required.
+Whether it *syncs* is controlled by configuration, not registration — see [Dev vs production](#dev-vs-production).
 
 If you prefer explicit registration (e.g. to control order), call it in `Program.cs`:
 
@@ -191,7 +192,7 @@ collision far less likely, since it no longer shares a namespace with the real-e
 convention consumers use for their own types. The `UCF003` analyzer (below) catches what this
 doesn't.
 
-### Groups (tabs)
+### Tabs and groups
 
 Use the `Groups` constants class or any string:
 
@@ -199,9 +200,87 @@ Use the `Groups` constants class or any string:
 [Group(Groups.Content, SortOrder: 0)]    // "Content" tab
 [Group(Groups.Settings, SortOrder: 0)]   // "Settings" tab
 [Group("Custom Tab", SortOrder: 0)]      // arbitrary tab name
+[Group("Meta Tags", SortOrder: 0, Tab = "SEO")]  // group "Meta Tags" nested in tab "SEO"
+[Group(Groups.None, SortOrder: 0)]       // in no tab or group at all
 ```
 
 Available constants: `Groups.Content`, `Groups.Settings`, `Groups.SEO`, `Groups.Navigation`, `Groups.Media`.
+
+`SortOrder` on `[Group]` orders the *property*. The tabs/groups themselves sort in the order their first
+property is declared, get an alias derived from their name (`"Meta Tags"` → `"metaTags"`, nested
+`"sEO/metaTags"`), and are Tabs when top-level. An existing tab/group with the same name keeps the alias it
+already has. To override any of that, declare `[PropertyGroup]` on the class/interface:
+
+```csharp
+[PropertyGroup("Hero", SortOrder = 20)]
+[PropertyGroup("Meta Tags", Tab = "SEO", Alias = "sEO/metaTags")]
+[PropertyGroup("Content", IsGroup = true)]   // top-level Group instead of a Tab
+```
+
+### Property settings
+
+Every property-editor attribute also takes the backoffice's per-property settings:
+
+```csharp
+[TextString(
+    Mandatory = true, MandatoryMessage = "Add a title",
+    ValidationRegex = "^https?://", ValidationRegexMessage = "Must be a URL",
+    LabelOnTop = true, VariesByCulture = true)]
+```
+
+### Compositions
+
+A `[CompositionType]` interface is a composition; classes implementing it compose it:
+
+```csharp
+[CompositionType("SEO", VariesByCulture: true, Guid = "...")]
+public interface ISeo
+{
+    [TextString(VariesByCulture = true)]
+    string? MetaTitle { get; }
+}
+```
+
+Set `VariesByCulture: true` on the composition for any of its properties to vary by culture, and
+`IsElement: true` to keep it an element type (common on sites built in the backoffice).
+
+A type that is used as a composition *and* on its own (a page, or a block) is a normal
+`[DocumentType]`/`[ElementType]` class; give it a composition interface with `[CompositionOf]` — the shape
+ModelsBuilder generates for mixins:
+
+```csharp
+[CompositionOf(typeof(Person))]
+public interface IPerson { string? JobTitle { get; } }
+
+[DocumentType("Person", Guid = "...")]
+public partial class Person : PublishedContentModel, IPerson { [TextString] public string? JobTitle => ...; }
+
+[DocumentType("Author", Guid = "...")]
+public partial class Author : PublishedContentModel, IPerson { public string? JobTitle => ...; }  // composes Person
+```
+
+(A class can also compose exactly one other `[DocumentType]`/`[ElementType]` class by inheriting from it, e.g.
+`class Author : Person`.)
+
+### Package and custom property editors
+
+For editors uCodeFirst has no typed base for — package editors, your own — subclass `PassThroughDataType`
+and give it the editor aliases and configuration JSON as-is. The JSON is compared semantically, so it can be
+pasted straight from a uSync data type's `<Config>`:
+
+```csharp
+using uCodeFirst.DataTypes.Bases;
+
+[DataType("Image DAM Picker", Guid = "b12da38e-0ff2-45f4-8ac0-99a584f326b7")]
+public sealed class ImageDamPicker : PassThroughDataType
+{
+    public override string EditorAlias => "Acme.PropertyEditorSchema.DamPicker";
+    public override string EditorUiAlias => "Acme.PropertyEditorUi.DamPicker";
+    public override string? Configuration => """{ "multiple": false, "type": "Image" }""";
+}
+
+[ImageDamPicker] public IPublishedContent? Image => ...;
+```
 
 ### Allowed children and root
 
@@ -235,28 +314,66 @@ Fix all reported errors and restart. The sync never partially applies.
 
 ## Dev vs production
 
-| Environment | Code-first | Schema promotion |
-|---|---|---|
-| **Development** | Runs on every startup, syncs code → DB | n/a |
-| **Production** | **Disable** (set `AddCodeFirst` to env-guarded) | Use uSync to import `.uSync` files generated from dev |
+| Environment | `uCodeFirst:Enabled` | At startup | Schema promotion |
+|---|---|---|---|
+| **Development** | `true` | Syncs code → DB | n/a |
+| **Everything else** | `false` | Dry run: logs what sync *would* change | Import the uSync files exported from dev |
 
-Recommended `Program.cs` pattern:
+The package registers itself through `CodeFirstComposer`, so wrapping `AddCodeFirst()` in
+`if (builder.Environment.IsDevelopment())` does **not** turn it off — the composer registers it anyway. Gate it
+with configuration. `Enabled` defaults to `true`, so set it to `false` explicitly in the base file:
 
-```csharp
-var umbracoBuilder = builder.CreateUmbracoBuilder()
-    .AddBackOffice()
-    .AddWebsite()
-    .AddDeliveryApi();
+```jsonc
+// appsettings.json
+{ "uCodeFirst": { "Enabled": false } }
 
-if (builder.Environment.IsDevelopment())
-    umbracoBuilder.AddCodeFirst();
-
-umbracoBuilder.Build();
+// appsettings.Development.json
+{ "uCodeFirst": { "Enabled": true } }
 ```
+
+| Setting | Default | |
+|---|---|---|
+| `uCodeFirst:Enabled` | `true` | Sync the C# schema into the database on startup. |
+| `uCodeFirst:DryRunOnStartup` | `true` | Only when `Enabled` is `false`: compute the plan at startup and log it — as a **warning** when the database differs from the code (e.g. a deployment whose uSync import didn't run), as information when it matches. `false` skips all startup work. |
+| `uCodeFirst:Strategy` | `NonDestructive` | `Destructive` also removes properties (and groups left empty) that are no longer declared in code. |
 
 This keeps production schema changes deliberate and uSync-controlled.
 
----
+### The dry-run plan
+
+The plan diffs every code-first content type, media type and data type against the database. A type is only
+listed when something actually differs, with each difference spelled out
+(`property 'heroTitle': name 'Title' → 'Heading'`), so an **empty plan means sync would write nothing**. Sync
+uses the same diff and skips saving unchanged types — an unchanged schema causes no writes, and on a site that
+also runs uSync, no re-exports. Dictionary items, languages, templates and content seeds aren't part of the
+plan yet.
+
+The same plan is available in the backoffice under **Settings → uCodeFirst**, computed live on demand.
+
+## Adopting an existing site (uSync + ModelsBuilder)
+
+`src/uCodeFirst.Importer` converts a site whose schema lives in uSync and whose models come from ModelsBuilder
+(`SourceCodeManual`/`SourceCodeAuto`). It's a re-runnable console tool, run from source:
+
+```bash
+dotnet run --project src/uCodeFirst.Importer -- \
+  --usync ../MySite/uSync/v17 --models ../MySite/umbraco/models --out ./import --verify
+```
+
+| Output | What it is |
+|---|---|
+| `Models/` | Each ModelsBuilder file for a document/element type, unchanged — same namespace, class names, return types and getters — with uCodeFirst attributes added from uSync: `[DocumentType]`/`[ElementType]` (same GUIDs), `[AllowedChildren]`, `[PropertyGroup]` where the tab/group layout needs it, `[CompositionOf]` on mixin interfaces, and `[Group]` + a data type attribute on each own property. The `<auto-generated>` header is replaced (analyzers skip generated code) and `#nullable disable` added so the getters compile as before. Media/member models are copied verbatim. |
+| `DataTypes/` | One `[DataType]` class per data type the properties use, keyed by its existing GUID: a typed base (`TextStringDataType`, ...) when uCodeFirst's defaults reproduce the uSync configuration exactly, otherwise `PassThroughDataType` with the configuration JSON verbatim. |
+| `Dictionary/` | `DictionaryKeys.cs`: every dictionary item as a `[DictionaryItem]` const (parents as nested classes), each const's value being the real key. Translations stay in the backoffice. |
+
+`--verify` compiles the output, runs uCodeFirst's scanner and pre-flight validation over it and compares the
+result with uSync — content type settings, properties, tab/group layout, data type configuration, dictionary
+hierarchy — and exits with code 3 on any difference. The importer also lists, as warnings, anything uSync has
+that uCodeFirst can't express (other list views, several allowed templates, segment variations, ...).
+
+Then: replace the ModelsBuilder output with `Models/`, add `DataTypes/` and `Dictionary/`, set
+`ModelsBuilder:ModelsMode` to `Nothing`, gate sync with `uCodeFirst:Enabled` (see above), and check that the dry-run
+plan is empty against a copy of the real database before merging.
 
 ## AI coding agent skill
 
@@ -285,6 +402,11 @@ auto-populates agent config today; every real mechanism needs an explicit action
 - [x] Dictionary items (keys/hierarchy only — code owns structure, translations are backoffice/uSync-owned)
 - [x] Languages
 - [x] Backoffice dry-run dashboard (Settings-section Lit dashboard showing the live create/update/prune plan, with a manual "run dry-run now" trigger)
+- [x] Diff-based plan: only types that differ are listed (with each difference), unchanged types are never re-saved; data types included
+- [x] Nested groups (`[Group(Tab = ...)]`), `[PropertyGroup]` overrides, per-property validation settings
+- [x] Culture-variant/element compositions, `[CompositionOf]` composition faces
+- [x] `PassThroughDataType` for package and custom property editors
+- [x] Importer for existing uSync + ModelsBuilder sites, with offline round-trip verification
 - [ ] Dictionary item coverage dashboard (backoffice screen showing code-grounded vs. backoffice-only keys, translation status per culture)
 - [ ] member types
 - [ ] Property type validation — UCF002 analyzer + `PreFlightValidator` check that the C# property return type matches the data type (e.g. `[TrueFalse]` must be on a `bool?`)

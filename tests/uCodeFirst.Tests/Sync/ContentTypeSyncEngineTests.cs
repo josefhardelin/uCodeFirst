@@ -6,6 +6,7 @@ using uCodeFirst.Discovery;
 using uCodeFirst.Sync;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Configuration.Models;
+using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Serialization;
@@ -21,7 +22,9 @@ public class ContentTypeSyncEngineTests
     private static readonly Guid TypeKey = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly IShortStringHelper Helper = new DefaultShortStringHelper(Options.Create(new RequestHandlerSettings()));
 
-    private static IDataType MakeDataType() => new DataType(new FakeDataEditor(), new FakeJsonSerializer());
+    private static readonly Guid TextStringKey = new TextString().GetDescriptor().Key;
+
+    private static IDataType MakeDataType() => new DataType(new FakeDataEditor(), new FakeJsonSerializer()) { Key = TextStringKey };
 
     private static Dictionary<Guid, IDataType> DataTypeByKey() =>
         new() { [new TextString().GetDescriptor().Key] = MakeDataType() };
@@ -221,6 +224,161 @@ public class ContentTypeSyncEngineTests
         });
     }
 
+    // --- Diff-based plan & sync ------------------------------------------------------------------
+
+    private static ContentTypeSyncEngine Engine(FakeContentTypeService service) =>
+        new(service, new FakeTemplateService(), Helper, NullLogger<ContentTypeSyncEngine>.Instance);
+
+    private static PropertyDefinition Rich(string alias, string group, string? tab = null, int sortOrder = 0) =>
+        new(Alias: alias, Name: alias, GroupName: group, SortOrder: sortOrder, Mandatory: true, Description: "desc",
+            DataType: new TextString(), VariesByCulture: false, TabName: tab, MandatoryMessage: "Required!",
+            ValidationRegex: "^a", ValidationRegexMessage: "Starts with a", LabelOnTop: true);
+
+    [Test]
+    public async Task PlanAsync_TypeAlreadyMatchingDefinition_IsNotListed()
+    {
+        var service = new FakeContentTypeService();
+        var definition = Definition(new[] { Property("headline") });
+        await Engine(service).SyncAsync(new[] { definition }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        var plan = await Engine(service).PlanAsync(new[] { definition }, CodeFirstStrategy.Destructive);
+
+        Assert.That(plan.ToCreate, Is.Empty);
+        Assert.That(plan.ToUpdate, Is.Empty);
+        Assert.That(plan.PrunedProperties, Is.Empty);
+    }
+
+    [Test]
+    public async Task SyncAsync_TypeAlreadyMatchingDefinition_IsNotSaved()
+    {
+        var service = new FakeContentTypeService();
+        var definition = Definition(new[] { Property("headline") });
+        await Engine(service).SyncAsync(new[] { definition }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        await Engine(service).SyncAsync(new[] { definition }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        Assert.That(service.UpdateCallCount, Is.EqualTo(0));
+    }
+
+    [Test]
+    public async Task PlanAsync_DifferingType_ListsEachDifference()
+    {
+        var service = new FakeContentTypeService(BuildExistingContentType());
+
+        var plan = await Engine(service).PlanAsync(new[] { Definition(new[] { Property("headline") }) with { Name = "Article Page" } }, CodeFirstStrategy.NonDestructive);
+
+        var changes = plan.ToUpdate.Single().Changes!;
+        Assert.That(changes, Has.Some.Contains("name 'Article' → 'Article Page'"));
+        Assert.That(changes, Has.Some.Contains("property 'headline': name 'Headline' → 'headline'"));
+        Assert.That(changes, Has.None.Contains("legacyField"), "NonDestructive never touches undeclared properties.");
+    }
+
+    // The plan and sync must agree: once sync has applied a definition, planning the same definition again
+    // finds nothing left to do — for every kind of difference sync knows how to apply.
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task SyncAsync_ThenPlanAsync_FindsNothingLeftToChange(bool destructive)
+    {
+        var strategy = destructive ? CodeFirstStrategy.Destructive : CodeFirstStrategy.NonDestructive;
+        var service = new FakeContentTypeService(BuildExistingContentType());
+        var definition = Definition(new[]
+        {
+            Rich("headline", "Meta Tags", tab: "SEO", sortOrder: 3),
+            Rich("teaser", "Content", sortOrder: 1),
+            Rich("legacyField", "Hero"),
+        }) with
+        {
+            Name = "Article Page",
+            Icon = "icon-article",
+            Color = "color-green",
+            Description = "An article",
+            IsElement = true,
+            VariesByCulture = true,
+            PreventCleanup = true,
+            GroupDeclarations = [new PropertyGroupDeclaration("Hero", Tab: null, Alias: null, SortOrder: 20, IsGroup: null)]
+        };
+
+        await Engine(service).SyncAsync(new[] { definition }, DataTypeByKey(), strategy);
+        var plan = await Engine(service).PlanAsync(new[] { definition }, strategy);
+
+        Assert.That(plan.ToUpdate, Is.Empty, () => string.Join("\n", plan.ToUpdate.SelectMany(i => i.Changes ?? [])));
+        Assert.That(plan.PrunedProperties, Is.Empty);
+    }
+
+    [Test]
+    public async Task SyncAsync_NestedGroup_CreatesTabAndGroupAndMovesExistingProperty()
+    {
+        var service = new FakeContentTypeService(BuildExistingContentType());
+
+        await Engine(service).SyncAsync(new[] { Definition(new[] { Property("headline", "Meta Tags") with { TabName = "SEO" } }) }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        var updated = (await service.GetAsync(TypeKey))!;
+        var tab = updated.PropertyGroups.Single(g => g.Alias == "sEO");
+        var group = updated.PropertyGroups.Single(g => g.Alias == "sEO/metaTags");
+        Assert.Multiple(() =>
+        {
+            Assert.That(tab.Type, Is.EqualTo(PropertyGroupType.Tab));
+            Assert.That(group.Type, Is.EqualTo(PropertyGroupType.Group));
+            Assert.That(group.Name, Is.EqualTo("Meta Tags"));
+            Assert.That(group.PropertyTypes!.Select(p => p.Alias), Is.EqualTo(new[] { "headline" }));
+            Assert.That(updated.PropertyGroups["content"].PropertyTypes!.Select(p => p.Alias), Has.None.EqualTo("headline"));
+        });
+    }
+
+    [Test]
+    public async Task SyncAsync_GroupWithoutDeclaredAlias_AdoptsExistingContainerWithSameName()
+    {
+        var existing = BuildExistingContentType();
+        existing.PropertyGroups.Add(new PropertyGroup(isPublishing: true) { Alias = "settingsTab", Name = "Settings", Type = PropertyGroupType.Tab, SortOrder = 1 });
+        var service = new FakeContentTypeService(existing);
+
+        await Engine(service).SyncAsync(new[] { Definition(new[] { Property("headline"), Property("theme", "Settings") }) }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        var updated = (await service.GetAsync(TypeKey))!;
+        Assert.That(updated.PropertyGroups.Where(g => g.Name == "Settings").Select(g => g.Alias), Is.EqualTo(new[] { "settingsTab" }));
+        Assert.That(updated.PropertyGroups["settingsTab"].PropertyTypes!.Select(p => p.Alias), Is.EqualTo(new[] { "theme" }));
+    }
+
+    [Test]
+    public async Task SyncAsync_PropertySettings_AreApplied()
+    {
+        var service = new FakeContentTypeService();
+
+        await Engine(service).SyncAsync(new[] { Definition(new[] { Rich("headline", "Content") }) }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        var property = (await service.GetAsync(TypeKey))!.PropertyTypes.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(property.MandatoryMessage, Is.EqualTo("Required!"));
+            Assert.That(property.ValidationRegExp, Is.EqualTo("^a"));
+            Assert.That(property.ValidationRegExpMessage, Is.EqualTo("Starts with a"));
+            Assert.That(property.LabelOnTop, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task SyncAsync_Folder_ReusesExistingFolderWithSameNameInsteadOfCreatingDuplicate()
+    {
+        var service = new FakeContentTypeService();
+        var pages = service.AddContainer("Pages");
+
+        await Engine(service).SyncAsync(new[] { Definition(new[] { Property("headline") }) with { Folder = "Pages" } }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        Assert.That(service.CreateContainerCallCount, Is.EqualTo(0));
+        Assert.That((await service.GetAsync(TypeKey))!.ParentId, Is.EqualTo(pages.Id));
+    }
+
+    [Test]
+    public async Task PlanAsync_Folder_MissingFolderIsReportedButNotCreated()
+    {
+        var service = new FakeContentTypeService(BuildExistingContentType());
+
+        var plan = await Engine(service).PlanAsync(new[] { Definition(new[] { Property("headline") }) with { Folder = "Pages/Articles" } }, CodeFirstStrategy.NonDestructive);
+
+        Assert.That(plan.ToUpdate.Single().Changes, Has.Some.Contains("folder: create 'Pages/Articles'"));
+        Assert.That(service.CreateContainerCallCount, Is.EqualTo(0));
+    }
+
     // Minimal editor fake, only used to satisfy the DataType constructor — Alias is read via
     // PropertyType's constructor (dataType.EditorAlias); nothing else is exercised.
     private sealed class FakeDataEditor : IDataEditor
@@ -261,11 +419,29 @@ public class ContentTypeSyncEngineTests
         }
     }
 
-    // Minimal fake covering only what ContentTypeSyncEngine calls in these tests (no folders, allowed
-    // children, or compositions are exercised). Other members throw if ever hit.
+    // Minimal fake covering only what ContentTypeSyncEngine calls in these tests: get/create/update by key
+    // and document type folders (containers). Other members throw if ever hit.
     private sealed class FakeContentTypeService : IContentTypeService
     {
         private readonly Dictionary<Guid, IContentType> _byKey = new();
+        private int _nextContainerId = 1000;
+
+        public List<EntityContainer> Containers { get; } = new();
+        public int CreateContainerCallCount { get; private set; }
+
+        public EntityContainer AddContainer(string name, int parentId = -1, int level = 1)
+        {
+            var container = new EntityContainer(Constants.ObjectTypes.DocumentType)
+            {
+                Id = _nextContainerId++,
+                Key = Guid.NewGuid(),
+                Name = name,
+                ParentId = parentId,
+                Level = level
+            };
+            Containers.Add(container);
+            return container;
+        }
 
         public FakeContentTypeService(params IContentType[] existing)
         {
@@ -314,13 +490,21 @@ public class ContentTypeSyncEngineTests
         public Attempt<string[]?> ValidateComposition(IContentType? compo) => throw new NotImplementedException();
         public bool HasContainerInPath(string contentPath) => throw new NotImplementedException();
         public bool HasContainerInPath(params int[] ids) => throw new NotImplementedException();
-        public Attempt<OperationResult<OperationResultType, EntityContainer>?> CreateContainer(int parentContainerId, Guid key, string name, int userId = -1) => throw new NotImplementedException();
+        public Attempt<OperationResult<OperationResultType, EntityContainer>?> CreateContainer(int parentContainerId, Guid key, string name, int userId = -1)
+        {
+            CreateContainerCallCount++;
+            var level = parentContainerId == -1 ? 1 : Containers.Single(c => c.Id == parentContainerId).Level + 1;
+            var container = AddContainer(name, parentContainerId, level);
+            container.Key = key;
+            return OperationResult.Attempt.Succeed(new EventMessages(), container);
+        }
+
         public Attempt<OperationResult?> SaveContainer(EntityContainer container, int userId = -1) => throw new NotImplementedException();
         public EntityContainer? GetContainer(int containerId) => throw new NotImplementedException();
-        public EntityContainer? GetContainer(Guid containerId) => throw new NotImplementedException();
+        public EntityContainer? GetContainer(Guid containerId) => Containers.FirstOrDefault(c => c.Key == containerId);
         public IEnumerable<EntityContainer> GetContainers(int[] containerIds) => throw new NotImplementedException();
         public IEnumerable<EntityContainer> GetContainers(IContentType contentType) => throw new NotImplementedException();
-        public IEnumerable<EntityContainer> GetContainers(string folderName, int level) => throw new NotImplementedException();
+        public IEnumerable<EntityContainer> GetContainers(string folderName, int level) => Containers.Where(c => c.Name == folderName && c.Level == level);
         public Attempt<OperationResult?> DeleteContainer(int containerId, int userId = -1) => throw new NotImplementedException();
         public Attempt<OperationResult<OperationResultType, EntityContainer>?> RenameContainer(int id, string name, int userId = -1) => throw new NotImplementedException();
         public Attempt<OperationResult<MoveOperationStatusType>?> Move(IContentType moving, int containerId) => throw new NotImplementedException();

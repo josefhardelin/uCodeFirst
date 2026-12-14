@@ -1,6 +1,7 @@
 using uCodeFirst;
 using uCodeFirst.Attributes;
 using uCodeFirst.DataTypes;
+using Basicv17.Models.DataTypes;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Web.Common.PublishedModels;
 
@@ -28,7 +29,7 @@ public partial class Person : PublishedContentModel
     public string? PersonName => this.Value<string>(_publishedValueFallback, "personName");
 
     [Group(Groups.Content, SortOrder: 1)]
-    [TextString(Name = "Email")]
+    [EmailAddress(Name = "Email")]
     public string? Email => this.Value<string>(_publishedValueFallback, "email");
 
     [Group(Groups.Content, SortOrder: 2)]

@@ -21,7 +21,8 @@ internal sealed record DocumentTypeDefinition(
     bool IsContainer,
     bool PreventCleanup = false,
     int? KeepAllVersionsNewerThanDays = null,
-    int? KeepLatestVersionPerDayForDays = null);
+    int? KeepLatestVersionPerDayForDays = null,
+    IReadOnlyList<PropertyGroupDeclaration>? GroupDeclarations = null);
 
 internal sealed record PropertyDefinition(
     string Alias,
@@ -31,4 +32,18 @@ internal sealed record PropertyDefinition(
     bool Mandatory,
     string? Description,
     DataTypeBase DataType,
-    bool VariesByCulture);
+    bool VariesByCulture,
+    string? TabName = null,
+    string? MandatoryMessage = null,
+    string? ValidationRegex = null,
+    string? ValidationRegexMessage = null,
+    bool LabelOnTop = false);
+
+// One [PropertyGroup] declaration on a type — overrides for the tab/group (Name, Tab) its properties use.
+// Null members mean "not specified": SyncEngine falls back to the defaults described on PropertyGroupAttribute.
+internal sealed record PropertyGroupDeclaration(
+    string Name,
+    string? Tab,
+    string? Alias,
+    int? SortOrder,
+    bool? IsGroup);

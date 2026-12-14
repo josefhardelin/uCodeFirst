@@ -16,8 +16,11 @@ const PLAN_ENDPOINT = '/umbraco/management/api/v1/code-first/plan';
  * way to see the plan without waiting for (or restarting) the app when uCodeFirst:Enabled is false.
  *
  * Scope note (mirrors the server-side caveat in CodeFirstSyncService.LogPlan): this preview covers
- * content types and media types only — data types, dictionary items, languages, and templates are not
- * yet covered by the plan/apply split and so are not shown here.
+ * content types, media types and the data types they use — dictionary items, languages, templates and
+ * content seeds are not yet covered by the plan/apply split and so are not shown here.
+ *
+ * Only types that actually differ from the code are listed under "to update", each with the individual
+ * differences (plan.changes) — so an empty plan (plan.inSync) means sync would write nothing.
  */
 class UCodeFirstPlanDashboardElement extends UmbLitElement {
 	static properties = {
@@ -77,8 +80,8 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 		return html`
 			<uui-box headline="uCodeFirst — Dry-run plan">
 				<p>
-					Live preview of the next <code>uCodeFirst</code> sync. Covers content types and media types
-					only — data types, dictionary items, languages, and templates are not previewed yet.
+					Live preview of the next <code>uCodeFirst</code> sync. Covers content types, media types and
+					their data types — dictionary items, languages, templates and content seeds are not previewed yet.
 				</p>
 
 				${this._plan ? this._renderStatus(this._plan) : nothing}
@@ -112,6 +115,9 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 				<uui-tag color=${plan.enabled ? 'warning' : 'positive'}>
 					${plan.enabled ? 'Active mode (uCodeFirst:Enabled = true)' : 'Dry-run only (uCodeFirst:Enabled = false)'}
 				</uui-tag>
+				<uui-tag color=${plan.inSync ? 'positive' : 'warning'}>
+					${plan.inSync ? 'In sync — nothing to change' : 'Database differs from code'}
+				</uui-tag>
 				<uui-tag color="default">Strategy: ${plan.strategy}</uui-tag>
 				<span class="generated-at">Generated: ${generatedLabel}</span>
 			</div>
@@ -130,8 +136,10 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 					<uui-table-head-cell>Count</uui-table-head-cell>
 					<uui-table-head-cell>Aliases</uui-table-head-cell>
 				</uui-table-head>
-				${this._renderRow('To create', plan.toCreate)}
-				${this._renderRow('To update', plan.toUpdate)}
+				${this._renderRow('Types to create', plan.toCreate)}
+				${this._renderRow('Types to update', plan.toUpdate)}
+				${this._renderRow('Data types to create', plan.dataTypesToCreate ?? [])}
+				${this._renderRow('Data types to update', plan.dataTypesToUpdate ?? [])}
 				${this._renderRow(
 					'Pruned properties',
 					prunedProperties,
@@ -143,6 +151,32 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 					pruningIsNonDestructive ? 'N/A (Strategy = NonDestructive)' : undefined,
 				)}
 			</uui-table>
+			${this._renderChanges(plan.changes ?? [])}
+		`;
+	}
+
+	_renderChanges(changes) {
+		if (!changes.length) return nothing;
+
+		const groups = new Map();
+		for (const change of changes) {
+			const key = `${change.kind}:${change.alias}`;
+			if (!groups.has(key)) groups.set(key, { kind: change.kind, alias: change.alias, descriptions: [] });
+			groups.get(key).descriptions.push(change.description);
+		}
+
+		return html`
+			<h4>Differences</h4>
+			${[...groups.values()].map(
+				(group) => html`
+					<details>
+						<summary><code>${group.alias}</code> (${group.kind}) — ${group.descriptions.length} change(s)</summary>
+						<ul>
+							${group.descriptions.map((d) => html`<li>${d}</li>`)}
+						</ul>
+					</details>
+				`,
+			)}
 		`;
 	}
 
@@ -184,6 +218,14 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 		}
 
 		uui-table-cell:last-child {
+			word-break: break-word;
+		}
+
+		details {
+			margin: var(--uui-size-space-2, 6px) 0;
+		}
+
+		details li {
 			word-break: break-word;
 		}
 	`;

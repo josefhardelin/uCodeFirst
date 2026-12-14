@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    One-shot (re-runnable) migration tool: turns an existing site's uSync export + ModelsBuilder output into
+    uCodeFirst-attributed models. Run from source; not shipped as a package. See README.md, "Adopting an
+    existing site".
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>uCodeFirst.Importer</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\uCodeFirst\uCodeFirst.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="uCodeFirst.Tests" />
+  </ItemGroup>
+
+</Project>

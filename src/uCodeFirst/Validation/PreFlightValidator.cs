@@ -3,6 +3,7 @@ using uCodeFirst.Attributes;
 using uCodeFirst.DataTypes;
 using uCodeFirst.DataTypes.Bases;
 using uCodeFirst.Discovery;
+using uCodeFirst.Sync;
 
 namespace uCodeFirst.Validation;
 
@@ -164,8 +165,40 @@ internal sealed class PreFlightValidator
             }
         }
 
+        // [CompositionOf] interfaces must point at a code-first class this scan knows about — otherwise the
+        // scanner silently can't resolve the composition key, and implementing classes would lose it.
+        var reportedCompositionOf = new HashSet<Type>();
+        foreach (var def in definitions)
+        {
+            foreach (var iface in def.ClrType.GetInterfaces())
+            {
+                var target = iface.GetCustomAttribute<CompositionOfAttribute>()?.Type;
+                if (target is null || !reportedCompositionOf.Add(iface))
+                    continue;
+
+                var targetKey = target.GetCustomAttribute<DocumentTypeAttribute>()?.Key ?? target.GetCustomAttribute<ElementTypeAttribute>()?.Key;
+                if (targetKey is null)
+                    errors.Add($"[CompositionOf] on '{iface.FullName}' references '{target.FullName}' which has no [DocumentType] or [ElementType] attribute.");
+                else if (!scannedKeys.Contains(targetKey.Value))
+                    errors.Add($"[CompositionOf] on '{iface.FullName}' references '{target.FullName}' which was not discovered in the scanned assembly set.");
+            }
+        }
+
+        foreach (var def in definitions)
+        {
+            ValidateGroupDeclarations(def.ClrType, def.Properties, def.GroupDeclarations, errors);
+            ValidateUngrouped(def.ClrType, def.Properties, errors);
+        }
+
         if (mediaDefinitions is { Count: > 0 })
+        {
             ValidateMediaTypes(mediaDefinitions, errors);
+            foreach (var def in mediaDefinitions)
+            {
+                ValidateGroupDeclarations(def.ClrType, def.Properties, def.GroupDeclarations, errors);
+                ValidateUngrouped(def.ClrType, def.Properties, errors);
+            }
+        }
 
         if (dictionaryDefinitions is { Count: > 0 })
             ValidateDictionaryItems(dictionaryDefinitions, errors);
@@ -180,6 +213,45 @@ internal sealed class PreFlightValidator
             ValidateSeedContent(seedContentDefinitions, scannedKeys, errors);
 
         return errors;
+    }
+
+    // [Group(Groups.None)] means "in no container", so it can't also name a tab to nest in.
+    private static void ValidateUngrouped(Type type, IReadOnlyList<PropertyDefinition> properties, List<string> errors)
+    {
+        foreach (var property in properties.Where(p => string.IsNullOrEmpty(p.GroupName) && p.TabName is not null))
+            errors.Add($"Property '{property.Alias}' on '{type.FullName}' has [Group(Groups.None, Tab = \"{property.TabName}\")] — a property in no group can't be in a tab; give the group a name.");
+    }
+
+    // A [PropertyGroup] declaration only tweaks a tab/group the type's own properties already use (matched by
+    // Name + Tab, like [Group]); one that matches nothing is almost certainly a typo or a leftover.
+    private static void ValidateGroupDeclarations(
+        Type type,
+        IReadOnlyList<PropertyDefinition> properties,
+        IReadOnlyList<PropertyGroupDeclaration>? declarations,
+        List<string> errors)
+    {
+        if (declarations is not { Count: > 0 })
+            return;
+
+        var topLevel = properties.Where(p => !ContentTypeLayout.IsUngrouped(p)).Select(p => p.TabName ?? p.GroupName).ToHashSet(StringComparer.Ordinal);
+        var tabs = properties.Where(p => p.TabName is not null).Select(p => p.TabName!).ToHashSet(StringComparer.Ordinal);
+        var nested = properties.Where(p => p.TabName is not null).Select(p => (p.TabName!, p.GroupName)).ToHashSet();
+        var seen = new HashSet<(string?, string)>();
+
+        foreach (var declaration in declarations)
+        {
+            var label = declaration.Tab is null ? $"'{declaration.Name}'" : $"'{declaration.Name}' (Tab = '{declaration.Tab}')";
+
+            if (!seen.Add((declaration.Tab, declaration.Name)))
+                errors.Add($"[PropertyGroup] {label} is declared more than once on '{type.FullName}'.");
+
+            var used = declaration.Tab is null ? topLevel.Contains(declaration.Name) : nested.Contains((declaration.Tab, declaration.Name));
+            if (!used)
+                errors.Add($"[PropertyGroup] {label} on '{type.FullName}' doesn't match any tab/group its properties use via [Group].");
+
+            if (declaration.Tab is null && declaration.IsGroup == true && tabs.Contains(declaration.Name))
+                errors.Add($"[PropertyGroup] '{declaration.Name}' on '{type.FullName}' sets IsGroup = true, but other groups are nested in it via [Group(Tab = \"{declaration.Name}\")] — only a tab can contain groups.");
+        }
     }
 
     // Only one enum may carry [Languages]. Fallback/DefaultLanguage cross-references are boxed

@@ -66,7 +66,7 @@ public class DataTypeSyncEngineTests
 
         // Deliberately different key order than BuildRecipe produces — JSON-equal but not
         // string-equal, mirroring what a DB round-trip does to dictionary ordering.
-        var existing = new DataType(editor, serializer) { Key = ColoursKey, Name = "Colours" };
+        var existing = new DataType(editor, serializer) { Key = ColoursKey, Name = "Colours", EditorUiAlias = "Umb.PropertyEditorUi.Dropdown" };
         existing.SetConfigurationData(new Dictionary<string, object>
         {
             ["items"] = new List<object> { "Red", "Blue" },
@@ -81,6 +81,100 @@ public class DataTypeSyncEngineTests
 
         Assert.That(service.UpdateCallCount, Is.EqualTo(0));
         Assert.That(service.CreateCallCount, Is.EqualTo(0));
+    }
+
+    [uCodeFirst.Attributes.DataType("DAM Picker", Guid = "6a1c1a8e-0d4c-4f53-9e0b-0b0b5f1d6c11")]
+    private sealed class DamPicker : PassThroughDataType
+    {
+        public override string EditorAlias => "Acme.DamPicker";
+        public override string EditorUiAlias => "Acme.PropertyEditorUi.DamPicker";
+        public override string? Configuration => """
+            {
+              "maxsize": 0,
+              "multiple": false,
+              "type": "Image",
+              "crops": [ { "alias": "wide", "width": 1920, "ratio": 1.5 } ]
+            }
+            """;
+    }
+
+    private static PropertyDefinition DamProperty() =>
+        new(Alias: "image", Name: "Image", GroupName: "Content", SortOrder: 0, Mandatory: false, Description: null, DataType: new DamPicker(), VariesByCulture: false);
+
+    private static Guid DamKey => Guid.Parse("6a1c1a8e-0d4c-4f53-9e0b-0b0b5f1d6c11");
+
+    [Test]
+    public void PassThroughDataType_BuildRecipe_UsesEditorAliasesAndParsedConfiguration()
+    {
+        var recipe = new DamPicker().BuildRecipe(DamKey, "DAM Picker");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(recipe.EditorAlias, Is.EqualTo("Acme.DamPicker"));
+            Assert.That(recipe.EditorUiAlias, Is.EqualTo("Acme.PropertyEditorUi.DamPicker"));
+            Assert.That(recipe.DatabaseType, Is.Null, "Storage type is left to the property editor.");
+            Assert.That(recipe.ConfigData["type"], Is.EqualTo("Image"));
+            Assert.That(recipe.ConfigData["multiple"], Is.EqualTo(false));
+            Assert.That(recipe.ConfigData["maxsize"], Is.EqualTo(0L));
+            var crop = (IDictionary<string, object?>)((IList<object?>)recipe.ConfigData["crops"])[0]!;
+            Assert.That(crop["ratio"], Is.EqualTo(1.5m));
+        });
+    }
+
+    [Test]
+    public async Task PlanAsync_PassThroughDataType_SameConfigurationInDifferentKeyOrder_IsInSync()
+    {
+        var editor = new FakeDataEditor("Acme.DamPicker");
+        var serializer = new FakeJsonSerializer();
+        var existing = new DataType(editor, serializer) { Key = DamKey, Name = "DAM Picker", EditorUiAlias = "Acme.PropertyEditorUi.DamPicker" };
+        existing.SetConfigurationData(serializer.Deserialize<Dictionary<string, object>>(
+            """{ "type": "Image", "crops": [ { "ratio": 1.5, "width": 1920, "alias": "wide" } ], "multiple": false, "maxsize": 0 }""")!);
+
+        var engine = new DataTypeSyncEngine(new FakeDataTypeService(existing), new PropertyEditorCollection(new DataEditorCollection(() => [editor])), serializer, NullLogger<DataTypeSyncEngine>.Instance);
+
+        var plan = await engine.PlanAsync([DamProperty()]);
+
+        Assert.That(plan.ToCreate, Is.Empty);
+        Assert.That(plan.ToUpdate, Is.Empty, () => string.Join("; ", plan.ToUpdate.SelectMany(i => i.Changes ?? [])));
+    }
+
+    [Test]
+    public async Task PlanAsync_ReportsMissingAndDifferingDataTypes_WithoutWriting()
+    {
+        var editor = new FakeDataEditor("Umbraco.DropDown.Flexible");
+        var serializer = new FakeJsonSerializer();
+        var existing = new DataType(editor, serializer) { Key = ColoursKey, Name = "Old Colours", EditorUiAlias = "Umb.PropertyEditorUi.Dropdown" };
+        existing.SetConfigurationData(new Dictionary<string, object> { ["multiple"] = false, ["items"] = new List<object> { "Red", "Blue" } });
+
+        var service = new FakeDataTypeService(existing);
+        var engine = new DataTypeSyncEngine(service, new PropertyEditorCollection(new DataEditorCollection(() => [editor])), serializer, NullLogger<DataTypeSyncEngine>.Instance);
+
+        var colours = Scan().Single(d => d.ClrType == typeof(TestDoc)).Properties.Single();
+        var plan = await engine.PlanAsync([colours, DamProperty()]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(plan.ToCreate.Select(i => i.Alias), Is.EqualTo(new[] { "DAM Picker" }));
+            Assert.That(plan.ToUpdate.Single().Changes, Is.EqualTo(new[] { "name 'Old Colours' → 'Colours'" }));
+            Assert.That(service.CreateCallCount + service.UpdateCallCount, Is.Zero);
+        });
+    }
+
+    [Test]
+    public async Task EnsureDataTypesAsync_RenamesExistingDataType_WhenNameDiffers()
+    {
+        var editor = new FakeDataEditor("Umbraco.DropDown.Flexible");
+        var serializer = new FakeJsonSerializer();
+        var existing = new DataType(editor, serializer) { Key = ColoursKey, Name = "Old Colours", EditorUiAlias = "Umb.PropertyEditorUi.Dropdown" };
+        existing.SetConfigurationData(new Dictionary<string, object> { ["multiple"] = false, ["items"] = new List<object> { "Red", "Blue" } });
+
+        var service = new FakeDataTypeService(existing);
+        var engine = new DataTypeSyncEngine(service, new PropertyEditorCollection(new DataEditorCollection(() => [editor])), serializer, NullLogger<DataTypeSyncEngine>.Instance);
+
+        await engine.EnsureDataTypesAsync(Scan());
+
+        Assert.That(service.UpdateCallCount, Is.EqualTo(1));
+        Assert.That(existing.Name, Is.EqualTo("Colours"));
     }
 
     private sealed class FakeDataEditor(string alias) : IDataEditor

@@ -23,6 +23,14 @@ public abstract class DataTypeBase : Attribute
     public string? Description { get; set; }
     /// <summary>Whether this property varies by culture. Only takes effect if the owning content type also varies by culture.</summary>
     public bool VariesByCulture { get; set; } = false;
+    /// <summary>Custom validation message shown when a <see cref="Mandatory"/> property is left empty.</summary>
+    public string? MandatoryMessage { get; set; }
+    /// <summary>Regular expression the property's value must match.</summary>
+    public string? ValidationRegex { get; set; }
+    /// <summary>Custom validation message shown when the value doesn't match <see cref="ValidationRegex"/>.</summary>
+    public string? ValidationRegexMessage { get; set; }
+    /// <summary>Whether the backoffice shows the property's label above its editor rather than beside it.</summary>
+    public bool LabelOnTop { get; set; }
 
     internal DataTypeAttribute GetDescriptor() =>
         GetType().GetCustomAttribute<DataTypeAttribute>()

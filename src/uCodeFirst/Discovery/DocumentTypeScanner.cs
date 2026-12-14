@@ -26,7 +26,7 @@ internal sealed class DocumentTypeScanner
 
             definitions.Add(new DocumentTypeDefinition(
                 ClrType: iface,
-                IsElement: false,
+                IsElement: attr.IsElement,
                 Key: attr.Key,
                 Alias: alias,
                 Name: attr.Name,
@@ -39,8 +39,9 @@ internal sealed class DocumentTypeScanner
                 AllowedChildTypes: Array.Empty<Type>(),
                 Properties: ScanInterfaceProperties(iface),
                 CompositionKeys: Array.Empty<Guid>(),
-                VariesByCulture: false,
-                IsContainer: false));
+                VariesByCulture: attr.VariesByCulture,
+                IsContainer: false,
+                GroupDeclarations: ReadGroupDeclarations(iface)));
         }
 
         // Document types from classes
@@ -71,7 +72,8 @@ internal sealed class DocumentTypeScanner
                 IsContainer: attr.IsContainer,
                 PreventCleanup: attr.PreventCleanup,
                 KeepAllVersionsNewerThanDays: attr.KeepAllVersionsNewerThanDays,
-                KeepLatestVersionPerDayForDays: attr.KeepLatestVersionPerDayForDays));
+                KeepLatestVersionPerDayForDays: attr.KeepLatestVersionPerDayForDays,
+                GroupDeclarations: ReadGroupDeclarations(type)));
         }
 
         // Element types from classes
@@ -100,7 +102,8 @@ internal sealed class DocumentTypeScanner
                 VariesByCulture: attr.VariesByCulture,
                 // Element types are used as Block List/Grid items, never as tree nodes with children,
                 // so [ElementType]'s IsContainer (kept for API symmetry) is intentionally ignored here.
-                IsContainer: false));
+                IsContainer: false,
+                GroupDeclarations: ReadGroupDeclarations(type)));
         }
 
         return definitions;
@@ -130,7 +133,11 @@ internal sealed class DocumentTypeScanner
     // instead of, [CompositionType] interfaces, which remain the normal way to compose (unlimited,
     // no single-inheritance ceiling). Type.GetInterfaces() already returns interfaces inherited from
     // the base class, so those are excluded here to avoid composing the same interface twice — once
-    // directly and once transitively through the base type's own composition.
+    // directly and once transitively through the base type's own composition. That exclusion only
+    // applies when the base type is itself a scanned [DocumentType]/[ElementType] (baseCompositionKey
+    // is non-null) — otherwise (e.g. a plain abstract C# base class used purely to share composition
+    // property implementations) nothing else composes the base type's interfaces, so they must be
+    // composed here or they'd never register at all.
     private static IReadOnlyList<Guid> GetCompositionKeys(Type type)
     {
         var keys = new List<Guid>();
@@ -138,27 +145,76 @@ internal sealed class DocumentTypeScanner
 
         var baseCompositionKey = baseType?.GetCustomAttribute<DocumentTypeAttribute>()?.Key
             ?? baseType?.GetCustomAttribute<ElementTypeAttribute>()?.Key;
-        if (baseCompositionKey is not null)
-            keys.Add(baseCompositionKey.Value);
 
-        var inheritedInterfaces = baseType?.GetInterfaces() ?? Type.EmptyTypes;
-        keys.AddRange(
-            type.GetInterfaces()
-                .Except(inheritedInterfaces)
-                .Select(i => i.GetCustomAttribute<CompositionTypeAttribute>())
-                .Where(a => a is not null)
-                .Select(a => a!.Key));
+        IReadOnlyCollection<Type> inheritedInterfaces = Type.EmptyTypes;
+        if (baseCompositionKey is not null)
+        {
+            keys.Add(baseCompositionKey.Value);
+            inheritedInterfaces = baseType!.GetInterfaces();
+        }
+
+        foreach (var iface in type.GetInterfaces().Except(inheritedInterfaces))
+        {
+            var key = GetInterfaceCompositionKey(iface, type);
+            if (key is not null && !keys.Contains(key.Value))
+                keys.Add(key.Value);
+        }
 
         return keys;
     }
 
+    // The content type key an interface composes into `implementer`, or null when the interface isn't a
+    // composition (for this implementer). A [CompositionOf(typeof(X))] interface composes X — except into X
+    // itself, which merely implements its own composition face (the ModelsBuilder `Person : IPerson` shape).
+    private static Guid? GetInterfaceCompositionKey(Type iface, Type implementer)
+    {
+        if (iface.GetCustomAttribute<CompositionTypeAttribute>() is { } compositionAttr)
+            return compositionAttr.Key;
+
+        var target = iface.GetCustomAttribute<CompositionOfAttribute>()?.Type;
+        if (target is null || target == implementer)
+            return null;
+
+        return target.GetCustomAttribute<DocumentTypeAttribute>()?.Key
+            ?? target.GetCustomAttribute<ElementTypeAttribute>()?.Key;
+    }
+
+    // Composition interfaces whose members are declared (and scanned) elsewhere — on the interface itself
+    // for [CompositionType], on the target class for [CompositionOf] — so an implementing class must not
+    // also scan its implementations of those members as its own properties.
     private static HashSet<string> GetCompositionPropertyNames(Type type) =>
         new(
             type.GetInterfaces()
-                .Where(i => i.IsDefined(typeof(CompositionTypeAttribute)))
+                .Where(i => i.IsDefined(typeof(CompositionTypeAttribute))
+                    || (i.GetCustomAttribute<CompositionOfAttribute>() is { } of && of.Type != type))
                 .SelectMany(i => i.GetProperties(BindingFlags.Public | BindingFlags.Instance))
                 .Select(p => p.Name),
             StringComparer.Ordinal);
+
+    private static IReadOnlyList<PropertyGroupDeclaration> ReadGroupDeclarations(Type type) =>
+        type.GetCustomAttributes<PropertyGroupAttribute>()
+            .Select(a => new PropertyGroupDeclaration(a.Name, a.Tab, a.Alias, a.ExplicitSortOrder, a.ExplicitIsGroup))
+            .ToList();
+
+    private static PropertyDefinition BuildProperty(PropertyInfo prop, DataTypeBase dataType)
+    {
+        var groupAttr = prop.GetCustomAttribute<GroupAttribute>();
+
+        return new PropertyDefinition(
+            Alias: dataType.Alias ?? ToAlias(prop.Name),
+            Name: dataType.Name ?? prop.Name,
+            GroupName: groupAttr?.Name ?? Groups.Content,
+            SortOrder: groupAttr?.SortOrder ?? 0,
+            Mandatory: dataType.Mandatory,
+            Description: dataType.Description,
+            DataType: dataType,
+            VariesByCulture: dataType.VariesByCulture,
+            TabName: groupAttr?.Tab,
+            MandatoryMessage: dataType.MandatoryMessage,
+            ValidationRegex: dataType.ValidationRegex,
+            ValidationRegexMessage: dataType.ValidationRegexMessage,
+            LabelOnTop: dataType.LabelOnTop);
+    }
 
     private static IReadOnlyList<PropertyDefinition> ScanInterfaceProperties(Type iface)
     {
@@ -170,17 +226,7 @@ internal sealed class DocumentTypeScanner
             if (dataType is null)
                 continue;
 
-            var groupAttr = prop.GetCustomAttribute<GroupAttribute>();
-
-            result.Add(new PropertyDefinition(
-                Alias: dataType.Alias ?? ToAlias(prop.Name),
-                Name: dataType.Name ?? prop.Name,
-                GroupName: groupAttr?.Name ?? Groups.Content,
-                SortOrder: groupAttr?.SortOrder ?? 0,
-                Mandatory: dataType.Mandatory,
-                Description: dataType.Description,
-                DataType: dataType,
-                VariesByCulture: dataType.VariesByCulture));
+            result.Add(BuildProperty(prop, dataType));
         }
 
         return result;
@@ -199,17 +245,7 @@ internal sealed class DocumentTypeScanner
             if (dataType is null)
                 continue;
 
-            var groupAttr = prop.GetCustomAttribute<GroupAttribute>();
-
-            result.Add(new PropertyDefinition(
-                Alias: dataType.Alias ?? ToAlias(prop.Name),
-                Name: dataType.Name ?? prop.Name,
-                GroupName: groupAttr?.Name ?? Groups.Content,
-                SortOrder: groupAttr?.SortOrder ?? 0,
-                Mandatory: dataType.Mandatory,
-                Description: dataType.Description,
-                DataType: dataType,
-                VariesByCulture: dataType.VariesByCulture));
+            result.Add(BuildProperty(prop, dataType));
         }
 
         return result;
@@ -256,7 +292,8 @@ internal sealed class DocumentTypeScanner
                 Properties: ScanClassProperties(type, []),
                 CompositionKeys: compositionKeys,
                 ParentKey: parentKey,
-                IsContainer: attr.IsContainer));
+                IsContainer: attr.IsContainer,
+                GroupDeclarations: ReadGroupDeclarations(type)));
         }
 
         return definitions;

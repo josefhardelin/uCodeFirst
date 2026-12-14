@@ -21,10 +21,11 @@ expressed as C# attributes in this specific library, and this project's own conv
 | Document type (page / tree node) | `[DocumentType]` on a `partial class : PublishedContentModel` |
 | Element type (Block List/Grid item content, not a tree node) | `[ElementType]` on a `partial class : PublishedElementModel` |
 | Media type | `[MediaType]` on a `partial class`; inherit a `uCodeFirst.BuiltIn.Umbraco*Model` stub (e.g. `UmbracoImageModel`) to extend a built-in type |
-| Composition (mixin) | `[CompositionType]` on an `interface`, implemented by the doctype/element class (unlimited, the normal way to compose) — or a doctype/element class inheriting directly from *one* other `[DocumentType]`/`[ElementType]` class (e.g. `class Author : Person`), which also pulls in that base class's already-written `Value<T>` getters for free. See rule 9 |
+| Composition (mixin) | `[CompositionType]` on an `interface`, implemented by the doctype/element class (unlimited, the normal way to compose) — or a doctype/element class inheriting directly from *one* other `[DocumentType]`/`[ElementType]` class (e.g. `class Author : Person`), which also pulls in that base class's already-written `Value<T>` getters for free. See rule 9. A type used both on its own and as a composition can also get an interface marked `[CompositionOf(typeof(ThatType))]` — see rule 10 |
 | Data type / property editor | An attribute on a property: `[TextString]`, `[TextArea]`, `[RichText]`, `[Numeric]`, `[TrueFalse]`, `[DatePicker]`, `[Dropdown]`, `[MediaPicker3]`, `[ContentPicker]`, `[MultiNodeTreePicker]`, `[MultiUrlPicker]`, `[Tags]`, `[ColorPicker]`, `[Slider]`, `[MemberPicker]`, `[UploadField]`, `[Label]`, `[CheckBoxList]`, `[RadioButtonList]`, `[ImageCropper]` |
 | Configured/shared editor (dropdown options, Block List/Grid contents, slider min/max, dynamic-root pickers) | A custom class subclassing the relevant `*DataType` base, decorated `[DataType]` — see `Models/DataTypes/*.cs` in this sample |
-| Tab/group | `[Group(Groups.X, SortOrder: n)]` on each property |
+| Editor with no typed base (package/custom editors, other core editors) | A `[DataType]` class subclassing `PassThroughDataType` with `EditorAlias`, `EditorUiAlias` and `Configuration` (raw JSON) — see `Models/DataTypes/EmailAddress.cs` |
+| Tab/group | `[Group(Groups.X, SortOrder: n)]` on each property; a group nested in a tab is `[Group("Meta Tags", SortOrder: n, Tab = "SEO")]`; a property in no tab/group at all is `[Group(Groups.None, SortOrder: n)]`. Tab/group sort order, alias or Tab-vs-Group overrides: `[PropertyGroup("SEO", SortOrder = 20)]` on the class/interface (see `Models/Compositions/ISeoComposition.cs`) |
 | Template | A `[Template]`-decorated `const string` field on a `static class`; the field's own literal value is the alias, referenced by `[DocumentType(DefaultTemplate: Templates.X)]` — no separate alias string to keep in sync (see `Models/Templates.cs`) |
 | Master/parent template | `Master =` property on `[Template]`, set to another `const string` field declared in the same class, e.g. `Master = Layout` |
 | Allowed children | `[AllowedChildren(typeof(X), typeof(Y))]` on the parent doctype |
@@ -39,13 +40,15 @@ expressed as C# attributes in this specific library, and this project's own conv
    GUID as a build error with a code fixer that generates one. Don't hand-write a "plausible-looking"
    GUID yourself.
 2. **Property-editor attribute params are also properties**, not constructor args: `Name`, `Alias`,
-   `Mandatory`, `Description`, `VariesByCulture` all use `=`, e.g.
-   `[TextString(Name = "Headline", Mandatory = true)]` — not `Name:`/`Mandatory:`.
+   `Mandatory`, `MandatoryMessage`, `ValidationRegex`, `ValidationRegexMessage`, `LabelOnTop`,
+   `Description`, `VariesByCulture` all use `=`, e.g.
+   `[TextString(Name = "Headline", Mandatory = true)]` — not `Name:`/`Mandatory:`. Same on `[Group]`'s
+   `Tab = "..."` and every `[PropertyGroup]` setting.
 3. By contrast, `[DocumentType]`/`[ElementType]`/`[MediaType]`/`[CompositionType]`'s *own* constructor
    parameters (`Name`, `Alias`, `Icon`, `Color`, `Description`, `AllowedAtRoot`, `Folder`,
    `DefaultTemplate`, `VariesByCulture`, `IsContainer`, `PreventCleanup`,
-   `KeepAllVersionsNewerThanDays`, `KeepLatestVersionPerDayForDays`) are real constructor arguments and
-   do take `:`. Only `Guid` (and, on data types, config properties — see rule 6) is the odd one out.
+   `KeepAllVersionsNewerThanDays`, `KeepLatestVersionPerDayForDays`, and `[CompositionType]`'s
+   `IsElement`) are real constructor arguments and do take `:`. Only `Guid` (and, on data types, config properties — see rule 6) is the odd one out.
 4. **Alias derivation**: omit `Alias` anywhere and it's lower-camel-cased from the class/property name
    (`NewsArticle` → `newsArticle`). Only set `Alias` explicitly when the request specifies one.
 5. **No ModelsBuilder.** Every doctype/element class needs `[PublishedModel("alias")]`, the standard
@@ -60,7 +63,8 @@ expressed as C# attributes in this specific library, and this project's own conv
    separate namespace from the ready-to-use `[Tags]`/`[Slider]`/etc. attributes in `uCodeFirst.DataTypes`
    — add `using uCodeFirst.DataTypes.Bases;` alongside `using uCodeFirst.DataTypes;` when subclassing one.
    See `Models/DataTypes/*.cs` for the pattern (e.g. `ContentBlocksList : BlockListDataType`,
-   `PrioritySlider : SliderDataType`).
+   `PrioritySlider : SliderDataType`). For an editor with no `*DataType` base, subclass
+   `PassThroughDataType` (same namespace) — see `Models/DataTypes/EmailAddress.cs`.
 7. **`[AllowedChildren]` targets must themselves carry `[DocumentType]`/`[ElementType]`** — sync's
    pre-flight validation rejects dangling references before touching the database.
 8. **Not every document type needs a template.** Data-only or composition-only content types can skip
@@ -82,6 +86,12 @@ expressed as C# attributes in this specific library, and this project's own conv
      every property re-implemented explicitly on the composing class, e.g.
      `Models/Compositions/ISeoComposition.cs` + `StartPage.cs`'s explicit interface implementation) —
      otherwise interfaces remain the default choice, especially when more than one composition applies.
+10. **`[CompositionOf(typeof(X))]` on an interface makes it `X`'s composition face.** `X` is a normal
+    `[DocumentType]`/`[ElementType]` class that implements the interface and declares the property-editor
+    attributes on its own properties; any *other* class implementing the interface composes `X` and
+    needs no attributes on those properties. This is the shape ModelsBuilder generates for mixins
+    (`IPerson` + `Person`), so it's what adopted ModelsBuilder sites use — prefer `[CompositionType]` for
+    new compositions that are never used on their own.
 
 ## Scaffolding a new page/document type — procedure
 

@@ -8,7 +8,7 @@
     <!-- Major tracks the Umbraco major this targets (uSync convention); minor
          and patch are ours. The [17.4.2, 18.0.0) pin below is the separate
          minimum-Umbraco statement. -->
-    <Version>17.0.0-beta.4</Version>
+    <Version>17.0.0-beta.5</Version>
     <Authors>Josef Härdelin</Authors>
     <Description>Code-first schema authoring for Umbraco CMS 17+. Define document types as C#
       classes; the package syncs them into Umbraco on startup.</Description>
@@ -42,8 +42,26 @@
                       ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- The ProjectReference above only runs the analyzers against this project's own build. To make
+       UCF001/UCF003 run in *consuming* projects, the analyzer DLL must also ship under
+       analyzers/dotnet/cs in the nupkg, where NuGet picks it up automatically. Resolved from the
+       referenced project's actual build output (GetTargetPath), not a hard-coded bin path, so it
+       follows whatever Configuration/OutputPath the pack runs with. -->
+  <Target Name="PackAnalyzers" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\uCodeFirst.Analyzers\uCodeFirst.Analyzers.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_uCodeFirstAnalyzerAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_uCodeFirstAnalyzerAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <InternalsVisibleTo Include="uCodeFirst.Tests" />
+    <!-- The importer reuses the sync's own tab/group resolution to decide which [PropertyGroup]s it must emit. -->
+    <InternalsVisibleTo Include="uCodeFirst.Importer" />
   </ItemGroup>
 
 </Project>

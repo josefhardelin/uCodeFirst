@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using uCodeFirst.Attributes;
 using uCodeFirst.Configuration;
 using uCodeFirst.Discovery;
@@ -27,23 +25,38 @@ internal sealed class MediaTypeSyncEngine
         _logger = logger;
     }
 
+    // Like ContentTypeSyncEngine: diff first, save only what differs.
     public async Task SyncAsync(
         IReadOnlyList<MediaTypeDefinition> definitions,
         Dictionary<Guid, IDataType> dataTypeByKey,
         CodeFirstStrategy strategy,
         CancellationToken ct = default)
     {
-        var aliasByKey = definitions.ToDictionary(d => d.Key, d => d.Alias);
-        var folderIdByPath = await EnsureFoldersAsync(definitions);
+        var aliasByKey = AliasByKey(definitions);
+        var folders = new FolderResolver<IMediaType>(_mediaTypeService, "mediafolder", _logger);
 
         // Pass 1: create/update all media types
         foreach (var def in definitions)
         {
             var existing = await _mediaTypeService.GetAsync(def.Key);
             if (existing is null)
-                await CreateAsync(def, dataTypeByKey, folderIdByPath);
-            else
-                await UpdateAsync(existing, def, dataTypeByKey, folderIdByPath, strategy);
+            {
+                await CreateAsync(def, dataTypeByKey, folders);
+                continue;
+            }
+
+            await EnsureParentUnchangedAsync(existing, def);
+
+            var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
+            var changes = DiffCore(existing, def, layout, folders, strategy, plan: null);
+            if (changes.Count == 0)
+            {
+                _logger.LogDebug("Media type '{Alias}' is unchanged.", def.Alias);
+                continue;
+            }
+
+            ApplyCore(existing, def, layout, dataTypeByKey, folders, strategy);
+            await SaveAsync(existing, def, changes);
         }
 
         // Pass 2: wire AllowedChildren
@@ -56,24 +69,51 @@ internal sealed class MediaTypeSyncEngine
             if (mediaType is null)
                 continue;
 
-            ApplyAllowedChildren(mediaType, def, aliasByKey);
-            var result = await _mediaTypeService.UpdateAsync(mediaType, Constants.Security.SuperUserKey);
-            if (!result.Success)
-                _logger.LogError("Failed to set AllowedChildren on media type '{Alias}': {Status}.", def.Alias, result.Result);
+            var changes = DiffAllowedChildren(mediaType, def, aliasByKey);
+            if (changes.Count == 0)
+                continue;
+
+            mediaType.AllowedContentTypes = BuildAllowedChildren(def, aliasByKey);
+            await SaveAsync(mediaType, def, changes);
         }
 
-        // Pass 3: wire external compositions
-        await SyncCompositionsAsync(definitions, ct);
+        // Pass 3: wire external compositions (add-only — see DiffCompositions)
+        foreach (var def in definitions)
+        {
+            if (def.CompositionKeys.Count == 0)
+                continue;
+
+            var mediaType = await _mediaTypeService.GetAsync(def.Key);
+            if (mediaType is null)
+                continue;
+
+            var changes = DiffCompositions(mediaType, def);
+            if (changes.Count == 0)
+                continue;
+
+            foreach (var compositionKey in def.CompositionKeys)
+            {
+                var composition = await _mediaTypeService.GetAsync(compositionKey);
+                if (composition is null)
+                    _logger.LogWarning("Composition media type '{Key}' not found — skipping for '{Alias}'.", compositionKey, def.Alias);
+                else
+                    mediaType.AddContentType(composition);
+            }
+
+            await SaveAsync(mediaType, def, changes);
+        }
     }
 
-    // Read-only preview of what SyncAsync would do — no writes. AllowedChildren and compositions are
-    // not part of the plan; Strategy doesn't gate them.
+    // Read-only preview of what SyncAsync would do — no writes. Only media types that actually differ are
+    // listed under ToUpdate, with their differences.
     public async Task<TypeSyncPlan> PlanAsync(
         IReadOnlyList<MediaTypeDefinition> definitions,
         CodeFirstStrategy strategy,
         CancellationToken ct = default)
     {
         var plan = new TypeSyncPlan();
+        var aliasByKey = AliasByKey(definitions);
+        var folders = new FolderResolver<IMediaType>(_mediaTypeService, "mediafolder", _logger);
 
         foreach (var def in definitions)
         {
@@ -84,134 +124,89 @@ internal sealed class MediaTypeSyncEngine
                 continue;
             }
 
-            plan.ToUpdate.Add(new PlanItem(def.Alias, def.Key));
+            var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
+            var changes = DiffCore(existing, def, layout, folders, strategy, plan);
+            changes.AddRange(DiffAllowedChildren(existing, def, aliasByKey));
+            changes.AddRange(DiffCompositions(existing, def));
 
-            if (strategy != CodeFirstStrategy.Destructive)
-                continue;
-
-            var currentAliases = def.Properties.Select(p => p.Alias).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var staleProps = existing.PropertyTypes.Where(pt => !currentAliases.Contains(pt.Alias)).ToList();
-
-            var affectedGroupAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var stale in staleProps)
-            {
-                plan.PrunedProperties.Add(new PrunedProperty(def.Alias, stale.Alias));
-
-                var group = existing.PropertyGroups.FirstOrDefault(g => g.PropertyTypes.Any(pt => string.Equals(pt.Alias, stale.Alias, StringComparison.OrdinalIgnoreCase)));
-                if (group is not null)
-                    affectedGroupAliases.Add(group.Alias);
-            }
-
-            foreach (var groupAlias in affectedGroupAliases)
-            {
-                var group = existing.PropertyGroups.FirstOrDefault(g => string.Equals(g.Alias, groupAlias, StringComparison.OrdinalIgnoreCase));
-                if (group is null)
-                    continue;
-
-                var remaining = group.PropertyTypes.Count(pt => !staleProps.Any(s => string.Equals(s.Alias, pt.Alias, StringComparison.OrdinalIgnoreCase)));
-                if (remaining == 0)
-                    plan.PrunedGroups.Add(new PrunedGroup(def.Alias, group.Alias));
-            }
+            if (changes.Count > 0)
+                plan.ToUpdate.Add(new PlanItem(def.Alias, def.Key, changes));
         }
 
         return plan;
     }
 
-    private async Task SyncCompositionsAsync(IReadOnlyList<MediaTypeDefinition> definitions, CancellationToken ct)
-    {
-        var defsWithCompositions = definitions.Where(d => d.CompositionKeys.Count > 0).ToList();
-        if (defsWithCompositions.Count == 0)
-            return;
+    // ---- Diff ----------------------------------------------------------------------------------------
 
-        foreach (var def in defsWithCompositions)
-        {
-            var mediaType = await _mediaTypeService.GetAsync(def.Key);
-            if (mediaType is null)
-                continue;
-
-            var changed = false;
-            foreach (var compKey in def.CompositionKeys)
-            {
-                var compType = await _mediaTypeService.GetAsync(compKey);
-                if (compType is not null && mediaType.AddContentType(compType))
-                    changed = true;
-                else if (compType is null)
-                    _logger.LogWarning("Composition media type '{Key}' not found — skipping for '{Alias}'.", compKey, def.Alias);
-            }
-
-            if (changed)
-            {
-                var result = await _mediaTypeService.UpdateAsync(mediaType, Constants.Security.SuperUserKey);
-                if (!result.Success)
-                    _logger.LogError("Failed to set compositions on media type '{Alias}': {Status}.", def.Alias, result.Result);
-                else
-                    _logger.LogInformation("Wired compositions on media type '{Alias}'.", def.Alias);
-            }
-        }
-    }
-
-    private async Task<Dictionary<string, int>> EnsureFoldersAsync(IReadOnlyList<MediaTypeDefinition> definitions)
-    {
-        var folderIdByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        var paths = definitions
-            .Where(d => d.Folder is not null)
-            .Select(d => d.Folder!)
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var folderPath in paths)
-        {
-            var segments = folderPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var builtPath = string.Empty;
-            var parentId = -1;
-
-            foreach (var segment in segments)
-            {
-                builtPath = builtPath.Length == 0 ? segment : $"{builtPath}/{segment}";
-
-                if (folderIdByPath.TryGetValue(builtPath, out var existingId))
-                {
-                    parentId = existingId;
-                    continue;
-                }
-
-                var folderKey = DeterministicFolderKey(builtPath);
-                var existing = _mediaTypeService.GetContainer(folderKey);
-
-                if (existing is not null)
-                {
-                    folderIdByPath[builtPath] = existing.Id;
-                    parentId = existing.Id;
-                    continue;
-                }
-
-                var result = _mediaTypeService.CreateContainer(parentId, folderKey, segment, Constants.Security.SuperUserId);
-                if (result.Success && result.Result?.Entity is not null)
-                {
-                    folderIdByPath[builtPath] = result.Result.Entity.Id;
-                    parentId = result.Result.Entity.Id;
-                    _logger.LogInformation("Created media type folder '{Path}'.", builtPath);
-                }
-                else
-                {
-                    _logger.LogError("Failed to create media type folder '{Path}'.", builtPath);
-                }
-            }
-        }
-
-        return await Task.FromResult(folderIdByPath);
-    }
-
-    private static Guid DeterministicFolderKey(string folderPath)
-    {
-        var hash = MD5.HashData(Encoding.UTF8.GetBytes($"consid.codefirst:mediafolder:{folderPath.ToLowerInvariant()}"));
-        return new Guid(hash);
-    }
-
-    private async Task CreateAsync(
+    private static List<string> DiffCore(
+        IMediaType existing,
         MediaTypeDefinition def,
-        Dictionary<Guid, IDataType> dataTypeByKey,
-        Dictionary<string, int> folderIdByPath)
+        ContentTypeLayout layout,
+        FolderResolver<IMediaType> folders,
+        CodeFirstStrategy strategy,
+        TypeSyncPlan? plan)
+    {
+        var changes = new List<string>();
+
+        Compare(changes, "alias", existing.Alias, def.Alias);
+        Compare(changes, "name", existing.Name, def.Name);
+        Compare(changes, "icon", existing.Icon, BuildIconString(def.Icon, def.Color));
+        Compare(changes, "description", existing.Description ?? "", def.Description ?? "");
+        Compare(changes, "allowed at root", existing.AllowedAsRoot, def.AllowedAtRoot);
+        Compare(changes, "list view", existing.ListView, ListView(def));
+
+        // A media type inheriting a built-in parent lives under that parent, not in a folder.
+        if (def.ParentKey is null)
+        {
+            var targetParentId = folders.TryResolve(def.Folder);
+            if (targetParentId is null)
+                changes.Add($"folder: create '{def.Folder}' and move there");
+            else if (existing.ParentId != targetParentId)
+                changes.Add($"folder: move to '{def.Folder ?? "(root)"}'");
+        }
+
+        layout.DiffContainers(existing, changes);
+        layout.DiffProperties(existing, def.Properties, changes);
+
+        if (strategy == CodeFirstStrategy.Destructive)
+            layout.DiffStale(existing, def.Properties, def.Alias, plan, changes);
+
+        return changes;
+    }
+
+    private static List<string> DiffAllowedChildren(IMediaType existing, MediaTypeDefinition def, Dictionary<Guid, string> aliasByKey)
+    {
+        if (def.AllowedChildTypes.Count == 0)
+            return [];
+
+        var current = (existing.AllowedContentTypes ?? []).OrderBy(s => s.SortOrder).Select(s => (s.Key, s.SortOrder)).ToList();
+        var target = BuildAllowedChildren(def, aliasByKey).Select(s => (s.Key, s.SortOrder)).ToList();
+
+        return current.SequenceEqual(target)
+            ? []
+            : [$"allowed children: [{string.Join(", ", current.Select(c => aliasByKey.GetValueOrDefault(c.Key, c.Key.ToString())))}] → [{string.Join(", ", target.Select(t => aliasByKey.GetValueOrDefault(t.Key, t.Key.ToString())))}]"];
+    }
+
+    // Media type compositions point at external (built-in) types by GUID, so sync only ever adds them —
+    // there's no scanned set of "managed" composition keys to safely remove stale ones against.
+    private static List<string> DiffCompositions(IMediaType existing, MediaTypeDefinition def)
+    {
+        var current = existing.ContentTypeComposition.Select(c => c.Key).ToHashSet();
+        return def.CompositionKeys
+            .Where(key => !current.Contains(key))
+            .Select(key => $"add composition '{key}'")
+            .ToList();
+    }
+
+    private static void Compare<T>(List<string> changes, string field, T current, T target)
+    {
+        if (!EqualityComparer<T>.Default.Equals(current, target))
+            changes.Add($"{field} '{current}' → '{target}'");
+    }
+
+    // ---- Apply ---------------------------------------------------------------------------------------
+
+    private async Task CreateAsync(MediaTypeDefinition def, Dictionary<Guid, IDataType> dataTypeByKey, FolderResolver<IMediaType> folders)
     {
         MediaType mediaType;
 
@@ -228,8 +223,7 @@ internal sealed class MediaTypeSyncEngine
         }
         else
         {
-            var parentId = def.Folder is not null && folderIdByPath.TryGetValue(def.Folder, out var fId) ? fId : -1;
-            mediaType = new MediaType(_shortStringHelper, parentId: parentId);
+            mediaType = new MediaType(_shortStringHelper, parentId: folders.Ensure(def.Folder) ?? -1);
         }
 
         mediaType.Key = def.Key;
@@ -238,9 +232,11 @@ internal sealed class MediaTypeSyncEngine
         mediaType.Icon = BuildIconString(def.Icon, def.Color);
         mediaType.Description = def.Description ?? string.Empty;
         mediaType.AllowedAsRoot = def.AllowedAtRoot;
-        mediaType.ListView = def.IsContainer ? Constants.DataTypes.Guids.ListViewMediaGuid : null;
+        mediaType.ListView = ListView(def);
 
-        ApplyProperties(mediaType, def, dataTypeByKey);
+        var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing: null);
+        layout.ApplyContainers(mediaType);
+        layout.ApplyProperties(mediaType, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
 
         var result = await _mediaTypeService.CreateAsync(mediaType, Constants.Security.SuperUserKey);
         if (result.Success)
@@ -249,11 +245,30 @@ internal sealed class MediaTypeSyncEngine
             _logger.LogError("Failed to create media type '{Alias}': {Status}.", def.Alias, result.Result);
     }
 
-    private async Task UpdateAsync(
+    private async Task EnsureParentUnchangedAsync(IMediaType existing, MediaTypeDefinition def)
+    {
+        if (def.ParentKey is not { } parentKey)
+            return;
+
+        var parentType = await _mediaTypeService.GetAsync(parentKey);
+        if (parentType is null)
+        {
+            _logger.LogError("Parent media type '{ParentKey}' for '{Alias}' not found — is Umbraco fully installed?", parentKey, def.Alias);
+            return;
+        }
+
+        if (existing.ParentId != parentType.Id)
+            throw new InvalidOperationException(
+                $"Media type '{def.Alias}' is already synced with ParentId {existing.ParentId}, but its code now declares parent '{parentType.Alias}' " +
+                $"(id {parentType.Id}). Changing a media type's parent after creation is not supported by sync — fix it manually in the backoffice or delete and recreate it.");
+    }
+
+    private void ApplyCore(
         IMediaType existing,
         MediaTypeDefinition def,
+        ContentTypeLayout layout,
         Dictionary<Guid, IDataType> dataTypeByKey,
-        Dictionary<string, int> folderIdByPath,
+        FolderResolver<IMediaType> folders,
         CodeFirstStrategy strategy)
     {
         existing.Alias = def.Alias;
@@ -261,179 +276,28 @@ internal sealed class MediaTypeSyncEngine
         existing.Icon = BuildIconString(def.Icon, def.Color);
         existing.Description = def.Description ?? string.Empty;
         existing.AllowedAsRoot = def.AllowedAtRoot;
-        existing.ListView = def.IsContainer ? Constants.DataTypes.Guids.ListViewMediaGuid : null;
+        existing.ListView = ListView(def);
 
-        if (def.ParentKey is { } parentKey)
-        {
-            var parentType = await _mediaTypeService.GetAsync(parentKey);
-            if (parentType is null)
-            {
-                _logger.LogError("Parent media type '{ParentKey}' for '{Alias}' not found — is Umbraco fully installed? Skipping update.", parentKey, def.Alias);
-                return;
-            }
+        if (def.ParentKey is null && folders.Ensure(def.Folder) is { } targetParentId && existing.ParentId != targetParentId)
+            existing.ParentId = targetParentId;
 
-            if (existing.ParentId != parentType.Id)
-                throw new InvalidOperationException(
-                    $"Media type '{def.Alias}' is already synced with ParentId {existing.ParentId}, but its code now declares parent '{parentType.Alias}' " +
-                    $"(id {parentType.Id}). Changing a media type's parent after creation is not supported by sync — fix it manually in the backoffice or delete and recreate it.");
-        }
-        else
-        {
-            var targetParentId = def.Folder is not null && folderIdByPath.TryGetValue(def.Folder, out var fId) ? fId : -1;
-            if (existing.ParentId != targetParentId)
-                existing.ParentId = targetParentId;
-        }
-
-        MergeProperties(existing, def, dataTypeByKey);
+        layout.ApplyContainers(existing);
+        layout.ApplyProperties(existing, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
 
         if (strategy == CodeFirstStrategy.Destructive)
-            PruneStaleProperties(existing, def);
+            layout.ApplyStale(existing, def.Properties, def.Alias, _logger);
+    }
 
-        var result = await _mediaTypeService.UpdateAsync(existing, Constants.Security.SuperUserKey);
+    private async Task SaveAsync(IMediaType mediaType, MediaTypeDefinition def, IReadOnlyList<string> changes)
+    {
+        var result = await _mediaTypeService.UpdateAsync(mediaType, Constants.Security.SuperUserKey);
         if (result.Success)
-            _logger.LogInformation("Updated media type '{Alias}' ({Key}).", def.Alias, def.Key);
+            _logger.LogInformation("Updated media type '{Alias}' ({Key}): {Changes}.", def.Alias, def.Key, string.Join("; ", changes));
         else
-            _logger.LogError("Failed to update media type '{Alias}': {Status}.", def.Alias, result.Result);
+            _logger.LogError("Failed to update media type '{Alias}' ({Changes}): {Status}.", def.Alias, string.Join("; ", changes), result.Result);
     }
 
-    private void ApplyProperties(IMediaType mediaType, MediaTypeDefinition def, Dictionary<Guid, IDataType> dataTypeByKey)
-    {
-        var groupedProps = def.Properties
-            .GroupBy(p => p.GroupName)
-            .Select((g, i) => (Group: g, Index: i))
-            .ToList();
-
-        foreach (var (group, groupIndex) in groupedProps)
-        {
-            var groupAlias = DocumentTypeScanner.ToAlias(group.Key);
-
-            var propertyGroup = new PropertyGroup(isPublishing: true)
-            {
-                Alias = groupAlias,
-                Name = group.Key,
-                Type = PropertyGroupType.Tab,
-                SortOrder = groupIndex
-            };
-            mediaType.PropertyGroups.Add(propertyGroup);
-
-            foreach (var prop in group)
-            {
-                if (!dataTypeByKey.TryGetValue(prop.DataType.GetDescriptor().Key, out var dataType))
-                {
-                    _logger.LogWarning("Data type for property '{Alias}' on '{Type}' not found — skipping.", prop.Alias, def.ClrType.Name);
-                    continue;
-                }
-
-                var propertyType = new PropertyType(_shortStringHelper, dataType, prop.Alias)
-                {
-                    Name = prop.Name,
-                    Mandatory = prop.Mandatory,
-                    Description = prop.Description ?? string.Empty,
-                    SortOrder = prop.SortOrder
-                };
-
-                mediaType.AddPropertyType(propertyType, groupAlias, group.Key);
-            }
-        }
-    }
-
-    private void MergeProperties(IMediaType mediaType, MediaTypeDefinition def, Dictionary<Guid, IDataType> dataTypeByKey)
-    {
-        var groupedProps = def.Properties
-            .GroupBy(p => p.GroupName)
-            .Select((g, i) => (Group: g, Index: i))
-            .ToList();
-
-        foreach (var (group, groupIndex) in groupedProps)
-        {
-            var groupAlias = DocumentTypeScanner.ToAlias(group.Key);
-
-            var propertyGroup = mediaType.PropertyGroups
-                .FirstOrDefault(g => string.Equals(g.Alias, groupAlias, StringComparison.OrdinalIgnoreCase));
-
-            if (propertyGroup is null)
-            {
-                propertyGroup = new PropertyGroup(isPublishing: true)
-                {
-                    Alias = groupAlias,
-                    Name = group.Key,
-                    Type = PropertyGroupType.Tab,
-                    SortOrder = groupIndex
-                };
-                mediaType.PropertyGroups.Add(propertyGroup);
-            }
-            else
-            {
-                propertyGroup.Name = group.Key;
-                propertyGroup.SortOrder = groupIndex;
-            }
-
-            foreach (var prop in group)
-            {
-                if (!dataTypeByKey.TryGetValue(prop.DataType.GetDescriptor().Key, out var dataType))
-                {
-                    _logger.LogWarning("Data type for property '{Alias}' on '{Type}' not found — skipping.", prop.Alias, def.ClrType.Name);
-                    continue;
-                }
-
-                var existingProp = mediaType.PropertyTypes
-                    .FirstOrDefault(pt => string.Equals(pt.Alias, prop.Alias, StringComparison.OrdinalIgnoreCase));
-
-                if (existingProp is not null)
-                {
-                    existingProp.Name = prop.Name;
-                    existingProp.Mandatory = prop.Mandatory;
-                    existingProp.Description = prop.Description ?? string.Empty;
-                    existingProp.SortOrder = prop.SortOrder;
-                    existingProp.DataTypeKey = dataType.Key;
-                }
-                else
-                {
-                    var propertyType = new PropertyType(_shortStringHelper, dataType, prop.Alias)
-                    {
-                        Name = prop.Name,
-                        Mandatory = prop.Mandatory,
-                        Description = prop.Description ?? string.Empty,
-                        SortOrder = prop.SortOrder
-                    };
-                    mediaType.AddPropertyType(propertyType, groupAlias, group.Key);
-                }
-            }
-        }
-    }
-
-    // Strategy.Destructive only. Removes PropertyTypes whose alias is no longer in the current C#
-    // definition, then removes any PropertyGroup left empty as a result. No provenance tracking.
-    private void PruneStaleProperties(IMediaType mediaType, MediaTypeDefinition def)
-    {
-        var currentAliases = def.Properties.Select(p => p.Alias).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var staleProps = mediaType.PropertyTypes.Where(pt => !currentAliases.Contains(pt.Alias)).ToList();
-        if (staleProps.Count == 0)
-            return;
-
-        var affectedGroupAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var stale in staleProps)
-        {
-            var group = mediaType.PropertyGroups.FirstOrDefault(g => g.PropertyTypes.Any(pt => string.Equals(pt.Alias, stale.Alias, StringComparison.OrdinalIgnoreCase)));
-            if (group is not null)
-                affectedGroupAliases.Add(group.Alias);
-
-            mediaType.RemovePropertyType(stale.Alias);
-            _logger.LogInformation("Pruned stale property '{Alias}' from media type '{Type}' (Destructive).", stale.Alias, def.Alias);
-        }
-
-        foreach (var groupAlias in affectedGroupAliases)
-        {
-            var group = mediaType.PropertyGroups.FirstOrDefault(g => string.Equals(g.Alias, groupAlias, StringComparison.OrdinalIgnoreCase));
-            if (group is not null && group.PropertyTypes.Count == 0)
-            {
-                mediaType.PropertyGroups.Remove(groupAlias);
-                _logger.LogInformation("Pruned empty property group '{Group}' from media type '{Type}' (Destructive).", groupAlias, def.Alias);
-            }
-        }
-    }
-
-    private static void ApplyAllowedChildren(IMediaType mediaType, MediaTypeDefinition def, Dictionary<Guid, string> aliasByKey)
+    private static List<ContentTypeSort> BuildAllowedChildren(MediaTypeDefinition def, Dictionary<Guid, string> aliasByKey)
     {
         var sorts = new List<ContentTypeSort>();
 
@@ -448,8 +312,14 @@ internal sealed class MediaTypeSyncEngine
             sorts.Add(new ContentTypeSort(childAttr.Key, i, alias));
         }
 
-        mediaType.AllowedContentTypes = sorts;
+        return sorts;
     }
+
+    private static Dictionary<Guid, string> AliasByKey(IReadOnlyList<MediaTypeDefinition> definitions) =>
+        definitions.GroupBy(d => d.Key).ToDictionary(g => g.Key, g => g.First().Alias);
+
+    private static Guid? ListView(MediaTypeDefinition def) =>
+        def.IsContainer ? Constants.DataTypes.Guids.ListViewMediaGuid : null;
 
     private static string BuildIconString(string? icon, string? color)
     {

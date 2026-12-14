@@ -28,7 +28,10 @@ Target framework is `net10.0` across all projects (set in `Directory.Build.props
 
 ## Architecture
 
-This is a library (`src/uCodeFirst`) that syncs C# class definitions into an Umbraco 17+ database on startup. The test project lives in `tests/uCodeFirst.Tests` (NUnit). A sample Umbraco site sits in `samples/Basicv17`.
+This is a library (`src/uCodeFirst`) that syncs C# class definitions into an Umbraco 17+ database on startup. `src/uCodeFirst.Importer` is a
+console tool (not packed) that converts an existing uSync + ModelsBuilder site into attributed models, data types
+and dictionary keys; it reuses the library's internals (`ContentTypeLayout`, scanner, validator) via
+`InternalsVisibleTo`, and its `--verify` compiles the output and compares it with uSync. The test project lives in `tests/uCodeFirst.Tests` (NUnit). A sample Umbraco site sits in `samples/Basicv17`.
 
 ### Startup flow
 
@@ -43,20 +46,26 @@ This is a library (`src/uCodeFirst`) that syncs C# class definitions into an Umb
 1. **Scan** — `DocumentTypeScanner` reflects over all loaded assemblies and builds `DocumentTypeDefinition` records from classes/interfaces decorated with `[DocumentType]`, `[ElementType]`, or `[CompositionType]`.
 2. **Validate** — `PreFlightValidator` checks for duplicate aliases/GUIDs, duplicate property aliases, and dangling `[AllowedChildren]`/block-type/composition references. Throws a single aggregated error on any failure; sync never partially applies.
 3. **Sync** — Two engines run in order:
-   - `DataTypeSyncEngine`: ensures shared Umbraco data types exist (keyed by a deterministic MD5 GUID derived from editor alias + config fingerprint).
+   - `DataTypeSyncEngine`: ensures shared Umbraco data types exist (keyed by the `Guid` on each data-type class's `[DataType]` attribute).
    - `ContentTypeSyncEngine`: create/update content types in three passes — (1) create/update all types and folders, (2) wire `AllowedChildren`, (3) wire compositions.
 
-### Attribute → editor mapping (`Sync/EditorRecipeResolver.cs`)
+### Attribute → editor mapping (`DataTypes/`)
 
-Each property-editor attribute (`[TextString]`, `[RichText]`, `[Dropdown]`, `[BlockList]`, `[BlockGrid]`, etc.) resolves to an `EditorRecipe` containing the Umbraco editor alias, UI alias, configuration, and a deterministic GUID. Adding a new property editor means adding an attribute in `Attributes/`, a case in `EditorRecipeResolver.Resolve()`, and handling in `DataTypeSyncEngine`.
+Each property-editor attribute (`[TextString]`, `[RichText]`, `[Dropdown]`, ...) is a `DataTypeBase` subclass
+carrying `[DataType(Name, Guid = ...)]`; its `BuildRecipe()` returns an `EditorRecipe` (editor alias, UI alias,
+configuration, optional storage type). The abstract `*DataType` bases live in `uCodeFirst.DataTypes.Bases` and
+the ready-made wrappers in `uCodeFirst.DataTypes`. Adding a built-in editor means adding a base + wrapper pair;
+`PassThroughDataType` covers any other editor from raw configuration JSON.
 
 ### Compositions
 
-Compositions are modelled as C# interfaces marked with `[CompositionType]`. A document/element type class implements those interfaces to inherit the composition. The scanner excludes interface properties from the implementing class's own property list to avoid duplication.
+Compositions are modelled as C# interfaces marked with `[CompositionType]` (which can itself vary by culture / be an element type). A document/element type class implements those interfaces to inherit the composition. The scanner excludes interface properties from the implementing class's own property list to avoid duplication.
+
+Two more composition sources: a class inheriting directly from another `[DocumentType]`/`[ElementType]` class composes it, and an interface marked `[CompositionOf(typeof(X))]` is the "composition face" of class `X` (ModelsBuilder's `IPerson` + `Person` mixin shape) — implementing it composes `X`, except in `X` itself.
 
 ### Folders
 
-Backoffice folder paths (e.g. `"Pages/Articles"`) are specified on `[DocumentType(Folder: "...")]`. Folder GUIDs are derived deterministically via MD5 from `consid.codefirst:folder:<path>` so they are stable across restarts.
+Backoffice folder paths (e.g. `"Pages/Articles"`) are specified on `[DocumentType(Folder: "...")]`. Folder GUIDs are derived deterministically via MD5 from `consid.codefirst:folder:<path>` so they are stable across restarts; a segment that doesn't exist under that key is next looked up by name under the same parent, so existing backoffice/uSync folders are reused rather than duplicated.
 
 ### Backoffice dry-run dashboard
 
@@ -69,11 +78,20 @@ Do not run the sample site (`dotnet run` in `samples/Basicv17`) to verify change
 
 ## Dev vs production
 
-The sync should only run in development. The recommended guard in the consuming site's `Program.cs`:
-
-```csharp
-if (builder.Environment.IsDevelopment())
-    umbracoBuilder.AddCodeFirst();
-```
+The sync should only run in development. `CodeFirstComposer` registers the package unconditionally, so an
+`IsDevelopment()` guard around `AddCodeFirst()` in `Program.cs` has no effect — gating is configuration:
+`uCodeFirst:Enabled` is `false` in the consuming site's `appsettings.json` and `true` only in
+`appsettings.Development.json`. With `Enabled=false`, startup runs a dry run (`uCodeFirst:DryRunOnStartup`,
+default `true`) that logs a warning when the database differs from the code.
 
 In production, use uSync to import `.uSync` files generated from the dev environment.
+
+### Plan/sync diff
+
+`ContentTypeSyncEngine`/`MediaTypeSyncEngine`/`DataTypeSyncEngine` each diff a definition against the database
+before writing: the plan (`PlanAsync`) lists only types that differ, with one human-readable string per
+difference, and sync applies + saves only those. Tab/group layout, property placement and the property-level
+diff/apply live in `Sync/ContentTypeLayout.cs`, shared by both type engines; folder lookup (deterministic key,
+then existing folder by name) in `Sync/FolderResolver.cs`. When adding a synced setting, add it to both the
+diff and the apply side — `ContentTypeSyncEngineTests.SyncAsync_ThenPlanAsync_FindsNothingLeftToChange` checks
+that the two agree.

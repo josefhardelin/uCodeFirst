@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\uCodeFirst\uCodeFirst.csproj" />
+    <ProjectReference Include="..\..\src\uCodeFirst.Importer\uCodeFirst.Importer.csproj" />
   </ItemGroup>
 
 </Project>

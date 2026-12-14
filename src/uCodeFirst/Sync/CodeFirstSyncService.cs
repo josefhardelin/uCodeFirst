@@ -78,9 +78,9 @@ internal sealed class CodeFirstSyncService
         _logger.LogInformation("Code-first sync complete.");
     }
 
-    // uCodeFirst:Enabled=false — computes the same plan as SyncAsync but never writes. Scoped to content
-    // types and media types only (see TypeSyncPlan); data types, dictionary items, languages, templates,
-    // and content seeds aren't previewed yet since those engines have no plan/apply split.
+    // uCodeFirst:Enabled=false — computes the same plan as SyncAsync but never writes. Covers content types,
+    // media types and their data types (see CodeFirstPlanResult). Logged as a warning when anything differs,
+    // so a deployment whose database doesn't match the code (e.g. a forgotten uSync import) stands out.
     public async Task PlanAsync(IEnumerable<Assembly> assemblies, CodeFirstStrategy strategy, CancellationToken ct = default)
     {
         var scan = ScanAndValidate(assemblies.ToList());
@@ -117,6 +117,13 @@ internal sealed class CodeFirstSyncService
             ? await _mediaTypeSyncEngine.PlanAsync(scan.MediaDefinitions, strategy, ct)
             : new TypeSyncPlan();
 
+        var dataTypePlan = await _dataTypeSyncEngine.PlanAsync(
+            scan.Definitions.SelectMany(d => d.Properties).Concat(scan.MediaDefinitions.SelectMany(d => d.Properties)),
+            ct);
+
+        static IEnumerable<PlanChange> ChangesOf(string kind, IEnumerable<PlanItem> items) =>
+            items.SelectMany(i => (i.Changes ?? []).Select(c => new PlanChange(kind, i.Alias, c)));
+
         return new CodeFirstPlanResult
         {
             Enabled = enabled,
@@ -124,6 +131,12 @@ internal sealed class CodeFirstSyncService
             GeneratedAtUtc = DateTime.UtcNow,
             ToCreate = contentPlan.ToCreate.Concat(mediaPlan.ToCreate).Select(i => i.Alias).ToList(),
             ToUpdate = contentPlan.ToUpdate.Concat(mediaPlan.ToUpdate).Select(i => i.Alias).ToList(),
+            DataTypesToCreate = dataTypePlan.ToCreate.Select(i => i.Alias).ToList(),
+            DataTypesToUpdate = dataTypePlan.ToUpdate.Select(i => i.Alias).ToList(),
+            Changes = ChangesOf("contentType", contentPlan.ToUpdate)
+                .Concat(ChangesOf("mediaType", mediaPlan.ToUpdate))
+                .Concat(ChangesOf("dataType", dataTypePlan.ToUpdate))
+                .ToList(),
             PrunedProperties = contentPlan.PrunedProperties.Concat(mediaPlan.PrunedProperties).ToList(),
             PrunedGroups = contentPlan.PrunedGroups.Concat(mediaPlan.PrunedGroups).ToList(),
         };
@@ -131,6 +144,14 @@ internal sealed class CodeFirstSyncService
 
     private void LogPlan(CodeFirstPlanResult result, CodeFirstStrategy strategy)
     {
+        const string scope = "Dictionary items, languages, templates and content seeds are not part of the dry run.";
+
+        if (result.InSync)
+        {
+            _logger.LogInformation("uCodeFirst dry run (Enabled=false): the database matches the code — sync would change nothing. " + scope);
+            return;
+        }
+
         var prunedProperties = result.PrunedProperties.Select(p => $"{p.TypeAlias}.{p.PropertyAlias}").ToList();
         var prunedGroups = result.PrunedGroups.Select(g => $"{g.TypeAlias}.{g.GroupAlias}").ToList();
 
@@ -138,12 +159,19 @@ internal sealed class CodeFirstSyncService
             ? $"Would prune: {prunedProperties.Count} propert{(prunedProperties.Count == 1 ? "y" : "ies")} [{string.Join(", ", prunedProperties)}], {prunedGroups.Count} empty group(s) [{string.Join(", ", prunedGroups)}]."
             : "Would prune: N/A (Strategy=NonDestructive).";
 
-        _logger.LogInformation(
-            "uCodeFirst dry run (Enabled=false) — Would create: {CreateCount} [{Creates}]. Would update: {UpdateCount} [{Updates}]. {PruneSummary} " +
-            "Dry-run preview does not yet cover data types, dictionary items, languages, templates, or content seeds — only content types and media types.",
+        var details = string.Join("\n", result.Changes.Select(c => $"  - {c.Kind} '{c.Alias}': {c.Description}"));
+
+        _logger.LogWarning(
+            "uCodeFirst dry run (Enabled=false): the database differs from the code. " +
+            "Would create: {CreateCount} type(s) [{Creates}] and {DataTypeCreateCount} data type(s) [{DataTypeCreates}]. " +
+            "Would update: {UpdateCount} type(s) [{Updates}] and {DataTypeUpdateCount} data type(s) [{DataTypeUpdates}]. {PruneSummary} " +
+            scope + "\n{Details}",
             result.ToCreate.Count, string.Join(", ", result.ToCreate),
+            result.DataTypesToCreate.Count, string.Join(", ", result.DataTypesToCreate),
             result.ToUpdate.Count, string.Join(", ", result.ToUpdate),
-            pruneSummary);
+            result.DataTypesToUpdate.Count, string.Join(", ", result.DataTypesToUpdate),
+            pruneSummary,
+            details);
     }
 
     private ScanResult ScanAndValidate(List<Assembly> assemblyList)

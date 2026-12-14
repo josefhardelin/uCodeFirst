@@ -13,13 +13,23 @@ public sealed class CompositionTypeAttribute : Attribute
     /// <param name="Color">Backoffice icon color. Use <see cref="ContentTypeColor"/> for available constants.</param>
     /// <param name="Description">Backoffice description shown for the composition.</param>
     /// <param name="Folder">Backoffice folder path, e.g. "Compositions".</param>
+    /// <param name="VariesByCulture">
+    /// Whether the composition's own content type varies by culture. Required for any of its properties to
+    /// set <c>VariesByCulture = true</c> — Umbraco only lets a property vary when the type that owns it does.
+    /// </param>
+    /// <param name="IsElement">
+    /// Whether the composition's own content type is an element type. Umbraco lets document types compose
+    /// element types, and sites built in the backoffice often keep their compositions as element types.
+    /// </param>
     public CompositionTypeAttribute(
         string Name,
         string? Alias = null,
         string? Icon = null,
         string? Color = null,
         string? Description = null,
-        string? Folder = null)
+        string? Folder = null,
+        bool VariesByCulture = false,
+        bool IsElement = false)
     {
         this.Name = Name;
         this.Alias = Alias;
@@ -27,6 +37,8 @@ public sealed class CompositionTypeAttribute : Attribute
         this.Color = Color;
         this.Description = Description;
         this.Folder = Folder;
+        this.VariesByCulture = VariesByCulture;
+        this.IsElement = IsElement;
     }
 
     /// <summary>Stable GUID for this composition type. Leave unset — the code fixer will generate one.</summary>
@@ -46,4 +58,8 @@ public sealed class CompositionTypeAttribute : Attribute
     public string? Description { get; }
     /// <summary>Backoffice folder path, e.g. "Compositions".</summary>
     public string? Folder { get; }
+    /// <summary>Whether the composition's own content type varies by culture.</summary>
+    public bool VariesByCulture { get; }
+    /// <summary>Whether the composition's own content type is an element type.</summary>
+    public bool IsElement { get; }
 }

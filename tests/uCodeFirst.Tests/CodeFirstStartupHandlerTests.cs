@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using uCodeFirst.Attributes;
@@ -37,7 +38,7 @@ public class CodeFirstStartupHandlerTests
     [DocumentType("Article B", "article", Guid = "55555555-5555-5555-5555-555555555555")]
     private sealed class DuplicateAliasDocB { }
 
-    private static CodeFirstStartupHandler BuildHandler(FakeContentTypeService contentTypeService, IRuntimeState runtimeState, CodeFirstOptions options)
+    private static CodeFirstStartupHandler BuildHandler(FakeContentTypeService contentTypeService, IRuntimeState runtimeState, CodeFirstOptions options, ILogger<CodeFirstStartupHandler>? logger = null)
     {
         var propertyEditors = new PropertyEditorCollection(new DataEditorCollection(() => Enumerable.Empty<IDataEditor>()));
 
@@ -60,7 +61,7 @@ public class CodeFirstStartupHandlerTests
             scanner, validator, dataTypeSyncEngine, contentTypeSyncEngine, mediaTypeSyncEngine,
             dictionaryItemSyncEngine, languageSyncEngine, templateSyncEngine, contentSeedingEngine, NullLogger<CodeFirstSyncService>.Instance);
 
-        return new CodeFirstStartupHandler(syncService, runtimeState, Options.Create(options), NullLogger<CodeFirstStartupHandler>.Instance);
+        return new CodeFirstStartupHandler(syncService, runtimeState, Options.Create(options), logger ?? NullLogger<CodeFirstStartupHandler>.Instance);
     }
 
     [Test]
@@ -82,6 +83,38 @@ public class CodeFirstStartupHandlerTests
 
         Assert.ThrowsAsync<InvalidOperationException>(() =>
             handler.HandleAsync(new UmbracoApplicationStartedNotification(isRestarting: false), CancellationToken.None));
+    }
+
+    // This file's permanent validation failure makes any scan log a "dry-run preview failed" warning — so no
+    // warning proves that, with neither sync nor the startup dry run wanted, startup never even scanned.
+    [Test]
+    public async Task HandleAsync_DisabledWithoutDryRun_SkipsBeforeScanning()
+    {
+        var logger = new CapturingLogger();
+        var handler = BuildHandler(new FakeContentTypeService(), new FakeRuntimeState(RuntimeLevel.Run), new CodeFirstOptions { Enabled = false, DryRunOnStartup = false }, logger);
+
+        await handler.HandleAsync(new UmbracoApplicationStartedNotification(isRestarting: false), CancellationToken.None);
+
+        Assert.That(logger.Levels, Has.None.EqualTo(LogLevel.Warning));
+    }
+
+    [Test]
+    public async Task HandleAsync_DisabledWithDryRun_ScansAndReportsTheFailure()
+    {
+        var logger = new CapturingLogger();
+        var handler = BuildHandler(new FakeContentTypeService(), new FakeRuntimeState(RuntimeLevel.Run), new CodeFirstOptions { Enabled = false }, logger);
+
+        await handler.HandleAsync(new UmbracoApplicationStartedNotification(isRestarting: false), CancellationToken.None);
+
+        Assert.That(logger.Levels, Has.Some.EqualTo(LogLevel.Warning));
+    }
+
+    private sealed class CapturingLogger : ILogger<CodeFirstStartupHandler>
+    {
+        public List<LogLevel> Levels { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Levels.Add(logLevel);
     }
 
     [Test]

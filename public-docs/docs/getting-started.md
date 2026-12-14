@@ -106,23 +106,23 @@ Fix all reported errors and restart. The sync never partially applies.
 
 ## Dev vs production
 
-| Environment | Code-first | Schema promotion |
-|---|---|---|
-| **Development** | Runs on every startup, syncs code → DB | n/a |
-| **Production** | **Disable** (set `AddCodeFirst` to env-guarded) | Use uSync to import `.uSync` files generated from dev |
+| Environment | `uCodeFirst:Enabled` | At startup | Schema promotion |
+|---|---|---|---|
+| **Development** | `true` | Syncs code → DB | n/a |
+| **Everything else** | `false` | Dry run: logs what sync *would* change (a warning when the database differs from the code) | Import the uSync files exported from dev |
 
-Recommended `Program.cs` pattern:
+The package registers itself through `CodeFirstComposer`, so an `IsDevelopment()` guard around
+`AddCodeFirst()` does not turn it off. Gate it with configuration — `Enabled` defaults to `true`, so set it to
+`false` explicitly in the base file:
 
-```csharp
-var umbracoBuilder = builder.CreateUmbracoBuilder()
-    .AddBackOffice()
-    .AddWebsite()
-    .AddDeliveryApi();
+```jsonc
+// appsettings.json
+{ "uCodeFirst": { "Enabled": false } }
 
-if (builder.Environment.IsDevelopment())
-    umbracoBuilder.AddCodeFirst();
-
-umbracoBuilder.Build();
+// appsettings.Development.json
+{ "uCodeFirst": { "Enabled": true } }
 ```
+
+Set `uCodeFirst:DryRunOnStartup` to `false` to skip the startup dry run entirely.
 
 This keeps production schema changes deliberate and uSync-controlled.

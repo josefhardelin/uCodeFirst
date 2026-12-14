@@ -37,6 +37,11 @@ internal sealed class CodeFirstStartupHandler : INotificationAsyncHandler<Umbrac
         }
 
         var options = _options.Value;
+        if (!options.Enabled && !options.DryRunOnStartup)
+        {
+            _logger.LogDebug("Code-first startup skipped — uCodeFirst:Enabled and uCodeFirst:DryRunOnStartup are both false.");
+            return;
+        }
 
         try
         {

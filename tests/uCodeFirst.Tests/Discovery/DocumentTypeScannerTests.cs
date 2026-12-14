@@ -91,6 +91,20 @@ public class DocumentTypeScannerTests
         public string? Label { get; set; }
     }
 
+    // Plain abstract C# base class -- no [DocumentType]/[ElementType], used purely to share the
+    // ISeoComposition forwarding property across multiple concrete pages.
+    private abstract class AbstractSeoBaseFixture : ISeoComposition
+    {
+        public string? MetaTitle { get; set; }
+    }
+
+    [DocumentType(Name: "Page Via Abstract Base Fixture", Guid = "10000000-0000-0000-0000-00000000000e")]
+    private sealed class PageViaAbstractBaseFixture : AbstractSeoBaseFixture
+    {
+        [TextString]
+        public string? Body { get; set; }
+    }
+
     [ElementType(Name: "Derived Block Fixture", Guid = "10000000-0000-0000-0000-00000000000d")]
     private sealed class DerivedBlockFixture : BaseBlockFixture
     {
@@ -319,6 +333,22 @@ public class DocumentTypeScannerTests
     }
 
     [Test]
+    public void Scan_ClassInheritingPlainAbstractBase_StillComposesBasesInterfaces()
+    {
+        // AbstractSeoBaseFixture is a plain C# abstract class (no [DocumentType]/[ElementType])
+        // implementing ISeoComposition purely to share the forwarding property. Nothing else
+        // composes ISeoComposition for PageViaAbstractBaseFixture, so it must be composed here
+        // directly. Regression test for a bug where GetCompositionKeys unconditionally excluded
+        // the base type's interfaces, silently dropping compositions inherited through a
+        // non-scanned base class.
+        var def = Find<PageViaAbstractBaseFixture>();
+        var seoKey = Find<ISeoComposition>().Key;
+
+        Assert.That(def.CompositionKeys, Does.Contain(seoKey));
+        Assert.That(def.Properties.Select(p => p.Alias), Is.EqualTo(new[] { "body" }));
+    }
+
+    [Test]
     public void Scan_ElementTypeInheritingElementType_AddsBaseKeyToCompositionKeys()
     {
         var derived = Find<DerivedBlockFixture>();
@@ -443,5 +473,98 @@ public class DocumentTypeScannerTests
             .Single(d => d.ClrType == typeof(ChildSeedFixture));
 
         Assert.That(def.Parent, Is.EqualTo(typeof(SiteSettingsSeedFixture)));
+    }
+    // --- Composition variance, [CompositionOf], nested groups, property settings --------------------
+
+    [CompositionType(Name: "Variant Composition", VariesByCulture: true, IsElement: true, Guid = "10000000-0000-0000-0000-0000000000f1")]
+    [PropertyGroup("Meta Tags", Tab = "SEO", Alias = "sEO/metaTags", SortOrder = 3)]
+    private interface IVariantCompositionFixture
+    {
+        [TextString(VariesByCulture = true, LabelOnTop = true, MandatoryMessage = "Fill me", ValidationRegex = "^x", ValidationRegexMessage = "Must start with x")]
+        [Group("Meta Tags", SortOrder: 2, Tab = "SEO")]
+        string? PageTitle { get; }
+    }
+
+    // ModelsBuilder's mixin shape: the class owns the content type, the interface is its composition face.
+    [CompositionOf(typeof(PersonFaceOwnerFixture))]
+    private interface IPersonFaceFixture
+    {
+        string? JobTitle { get; }
+    }
+
+    [DocumentType(Name: "Person Face Owner", Guid = "10000000-0000-0000-0000-0000000000f2")]
+    private sealed class PersonFaceOwnerFixture : IPersonFaceFixture
+    {
+        [TextString]
+        public string? JobTitle { get; set; }
+    }
+
+    [DocumentType(Name: "Person Face Implementer", Guid = "10000000-0000-0000-0000-0000000000f3")]
+    private sealed class PersonFaceImplementerFixture : IPersonFaceFixture
+    {
+        public string? JobTitle { get; set; }
+
+        [TextString]
+        public string? Bio { get; set; }
+    }
+
+    [Test]
+    public void Scan_CompositionType_CarriesVariesByCultureAndIsElement()
+    {
+        var def = Find<IVariantCompositionFixture>();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(def.VariesByCulture, Is.True);
+            Assert.That(def.IsElement, Is.True);
+        });
+    }
+
+    [Test]
+    public void Scan_GroupWithTabAndPropertyGroupDeclaration_AreCaptured()
+    {
+        var def = Find<IVariantCompositionFixture>();
+        var property = def.Properties.Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(property.GroupName, Is.EqualTo("Meta Tags"));
+            Assert.That(property.TabName, Is.EqualTo("SEO"));
+            Assert.That(property.SortOrder, Is.EqualTo(2));
+            Assert.That(def.GroupDeclarations, Is.EqualTo(new[] { new PropertyGroupDeclaration("Meta Tags", "SEO", "sEO/metaTags", 3, null) }));
+        });
+    }
+
+    [Test]
+    public void Scan_PropertyValidationSettings_AreCaptured()
+    {
+        var property = Find<IVariantCompositionFixture>().Properties.Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(property.LabelOnTop, Is.True);
+            Assert.That(property.MandatoryMessage, Is.EqualTo("Fill me"));
+            Assert.That(property.ValidationRegex, Is.EqualTo("^x"));
+            Assert.That(property.ValidationRegexMessage, Is.EqualTo("Must start with x"));
+        });
+    }
+
+    [Test]
+    public void Scan_CompositionOf_ImplementerComposesTargetAndSkipsFaceProperties()
+    {
+        var implementer = Find<PersonFaceImplementerFixture>();
+        var ownerKey = Find<PersonFaceOwnerFixture>().Key;
+
+        Assert.That(implementer.CompositionKeys, Is.EqualTo(new[] { ownerKey }));
+        Assert.That(implementer.Properties.Select(p => p.Alias), Is.EqualTo(new[] { "bio" }));
+    }
+
+    [Test]
+    public void Scan_CompositionOf_TargetKeepsItsOwnPropertiesAndDoesNotComposeItself()
+    {
+        var owner = Find<PersonFaceOwnerFixture>();
+
+        Assert.That(owner.CompositionKeys, Is.Empty);
+        Assert.That(owner.Properties.Select(p => p.Alias), Is.EqualTo(new[] { "jobTitle" }));
     }
 }
