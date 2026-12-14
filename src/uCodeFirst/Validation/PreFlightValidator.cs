@@ -355,28 +355,38 @@ internal sealed class PreFlightValidator
     // Every node in Umbraco's dictionary tree — leaves and auto-created parents alike — shares one
     // flat ItemKey namespace, since lookups (GetDictionaryValue) are by key text with no path. Two
     // different fields or container classes producing the same key text would collide in Umbraco.
+    // The same goes for GUIDs: each item is created with its declared key. Container classes with
+    // the same key text are one item (they merge), so they must agree on its GUID.
     private static void ValidateDictionaryItems(IReadOnlyList<DictionaryItemDefinition> definitions, List<string> errors)
     {
         var ownerByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var seenContainers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ownerByGuid = new Dictionary<Guid, string>();
+        var containerGuids = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
 
-        void Claim(string itemKey, string origin)
+        void Claim(string itemKey, Guid key, string origin)
         {
             if (ownerByKey.TryGetValue(itemKey, out var existingOrigin))
                 errors.Add($"Duplicate dictionary item key '{itemKey}': {origin} and {existingOrigin}.");
             else
                 ownerByKey[itemKey] = origin;
+
+            if (ownerByGuid.TryGetValue(key, out var existingGuidOrigin))
+                errors.Add($"Duplicate dictionary item GUID '{key}': {origin} and {existingGuidOrigin}.");
+            else
+                ownerByGuid[key] = origin;
         }
 
         foreach (var def in definitions)
         {
             foreach (var container in def.ParentChain)
             {
-                if (seenContainers.Add(container))
-                    Claim(container, $"container '{container}'");
+                if (containerGuids.TryAdd(container.ItemKey, container.Key))
+                    Claim(container.ItemKey, container.Key, $"container '{container.ItemKey}'");
+                else if (containerGuids[container.ItemKey] != container.Key)
+                    errors.Add($"Dictionary container '{container.ItemKey}' is declared with different GUIDs: '{containerGuids[container.ItemKey]}' and '{container.Key}'.");
             }
 
-            Claim(def.ItemKey, $"field '{def.Field.DeclaringType?.FullName}.{def.Field.Name}'");
+            Claim(def.ItemKey, def.Key, $"field '{def.Field.DeclaringType?.FullName}.{def.Field.Name}'");
         }
     }
 

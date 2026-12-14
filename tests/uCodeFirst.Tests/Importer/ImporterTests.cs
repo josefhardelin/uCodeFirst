@@ -40,11 +40,11 @@ public class ImporterTests
         File.WriteAllText(Path.Combine(dataTypes, "picker.config"), DataTypeConfig(PickerKey, "Intro Picker", "Acme.Picker", "Acme.PropertyEditorUi.Picker", """{ "multiple": false, "types": [ "image", "document" ], "limit": 1.5 }"""));
         File.WriteAllText(Path.Combine(dataTypes, "unused.config"), DataTypeConfig("22222222-0000-0000-0000-000000000009", "Unused", "Umbraco.TextBox", "Umb.PropertyEditorUi.TextBox", "{}"));
 
-        File.WriteAllText(Path.Combine(dictionary, "readmore.config"), DictionaryConfig("Read more", parent: null));
-        File.WriteAllText(Path.Combine(dictionary, "buttons.config"), DictionaryConfig("Buttons", parent: null));
-        File.WriteAllText(Path.Combine(dictionary, "submit.config"), DictionaryConfig("Submit", parent: "Buttons"));
+        File.WriteAllText(Path.Combine(dictionary, "readmore.config"), DictionaryConfig(ReadMoreKey, "Read more", parent: null));
+        File.WriteAllText(Path.Combine(dictionary, "buttons.config"), DictionaryConfig(ButtonsKey, "Buttons", parent: null));
+        File.WriteAllText(Path.Combine(dictionary, "submit.config"), DictionaryConfig(SubmitKey, "Submit", parent: "Buttons"));
         // Spells the same C# name as its parent class — which a member can't have (CS0542).
-        File.WriteAllText(Path.Combine(dictionary, "buttonsbang.config"), DictionaryConfig("Buttons!", parent: "Buttons"));
+        File.WriteAllText(Path.Combine(dictionary, "buttonsbang.config"), DictionaryConfig("33333333-0000-0000-0000-000000000004", "Buttons!", parent: "Buttons"));
         File.WriteAllText(Path.Combine(dictionary, "gone.config"), """<?xml version="1.0" encoding="utf-8"?><Empty Key="33333333-0000-0000-0000-0000000000ff" Alias="Gone" Change="Delete" />""");
 
         File.WriteAllText(Path.Combine(models, "Home.generated.cs"), HomeModel);
@@ -104,10 +104,10 @@ public class ImporterTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(keys, Does.Contain("[DictionaryItem]\n    public const string ReadMore = \"Read more\";"));
-            Assert.That(keys, Does.Contain("    public static class Buttons\n    {"), "A parent item is a nested class; no Alias needed when its name is its key.");
+            Assert.That(keys, Does.Contain($"[DictionaryItem(Guid = \"{ReadMoreKey}\")]\n    public const string ReadMore = \"Read more\";"));
+            Assert.That(keys, Does.Contain($"[DictionaryItem(Guid = \"{ButtonsKey}\")]\n    public static class Buttons\n    {{"), "A parent item is a nested class carrying its uSync key; no Alias needed when its name is its key.");
             Assert.That(keys, Does.Contain("public const string Key = \"Buttons\";"));
-            Assert.That(keys, Does.Contain("[DictionaryItem]\n        public const string Submit = nameof(Submit);"));
+            Assert.That(keys, Does.Contain($"[DictionaryItem(Guid = \"{SubmitKey}\")]\n        public const string Submit = nameof(Submit);"));
             Assert.That(keys, Does.Contain("public const string Buttons2 = \"Buttons!\";"));
             Assert.That(keys, Does.Not.Contain("Gone"));
         });
@@ -123,6 +123,15 @@ public class ImporterTests
 
         Assert.That(findings, Has.Some.Contains("dictionary: 'Read more' isn't declared in code"));
         Assert.That(findings, Has.Some.Contains("dictionary: 'Read less' is declared in code but isn't in uSync"));
+    }
+
+    [Test]
+    public void Verify_DictionaryItemWithDifferentKey_IsReported()
+    {
+        var keys = Path.Combine(Output, "Dictionary", "DictionaryKeys.cs");
+        File.WriteAllText(keys, File.ReadAllText(keys).Replace(SubmitKey, "33333333-0000-0000-0000-0000000000aa"));
+
+        Assert.That(Verify().Findings, Has.Some.Contains($"dictionary: 'Submit' has key 33333333-0000-0000-0000-0000000000aa in code, {SubmitKey} in uSync."));
     }
 
     [Test]
@@ -199,9 +208,13 @@ public class ImporterTests
 
     // ---- Fixtures ---------------------------------------------------------------------------------------------
 
-    private static string DictionaryConfig(string itemKey, string? parent) => $"""
+    private const string ReadMoreKey = "33333333-0000-0000-0000-000000000001";
+    private const string ButtonsKey = "33333333-0000-0000-0000-000000000002";
+    private const string SubmitKey = "33333333-0000-0000-0000-000000000003";
+
+    private static string DictionaryConfig(string key, string itemKey, string? parent) => $"""
         <?xml version="1.0" encoding="utf-8"?>
-        <Dictionary Key="{Guid.NewGuid()}" Alias="{itemKey}" Level="{(parent is null ? 1 : 2)}">
+        <Dictionary Key="{key}" Alias="{itemKey}" Level="{(parent is null ? 1 : 2)}">
           <Info>{(parent is null ? "" : $"<Parent>{parent}</Parent>")}</Info>
           <Translations>
             <Translation Language="en-US">{itemKey} (en)</Translation>

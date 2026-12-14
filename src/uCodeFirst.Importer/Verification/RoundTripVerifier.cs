@@ -101,36 +101,39 @@ internal static class RoundTripVerifier
             declaredDictionaryItems);
     }
 
-    // Sync creates a missing item under the parent its declaration implies and leaves existing ones alone, so the
-    // output has to declare every uSync item — as a field or as a parent class — under the same parent.
+    // Sync creates a missing item under the parent its declaration implies, keyed by its declared GUID, and leaves
+    // existing ones alone, so the output has to declare every uSync item — as a field or as a parent class — under the
+    // same parent and with the same key.
     private static int CompareDictionary(IReadOnlyList<DictionaryItemDefinition> declared, IReadOnlyList<USyncDictionaryItem> expected, List<string> findings)
     {
-        var parentByKey = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var byItemKey = new Dictionary<string, (string? Parent, Guid Key)>(StringComparer.OrdinalIgnoreCase);
         foreach (var definition in declared)
         {
             string? parent = null;
             foreach (var container in definition.ParentChain)
             {
-                parentByKey.TryAdd(container, parent);
-                parent = container;
+                byItemKey.TryAdd(container.ItemKey, (parent, container.Key));
+                parent = container.ItemKey;
             }
 
-            parentByKey.TryAdd(definition.ItemKey, parent);
+            byItemKey.TryAdd(definition.ItemKey, (parent, definition.Key));
         }
 
         foreach (var item in expected)
         {
-            if (!parentByKey.TryGetValue(item.ItemKey, out var parent))
+            if (!byItemKey.TryGetValue(item.ItemKey, out var code))
                 findings.Add($"dictionary: '{item.ItemKey}' isn't declared in code.");
-            else if (!string.Equals(parent, item.ParentItemKey, StringComparison.OrdinalIgnoreCase))
-                findings.Add($"dictionary: '{item.ItemKey}' is under '{parent ?? "(root)"}' in code, '{item.ParentItemKey ?? "(root)"}' in uSync.");
+            else if (!string.Equals(code.Parent, item.ParentItemKey, StringComparison.OrdinalIgnoreCase))
+                findings.Add($"dictionary: '{item.ItemKey}' is under '{code.Parent ?? "(root)"}' in code, '{item.ParentItemKey ?? "(root)"}' in uSync.");
+            else if (code.Key != item.Key)
+                findings.Add($"dictionary: '{item.ItemKey}' has key {code.Key} in code, {item.Key} in uSync.");
         }
 
         var expectedKeys = expected.Select(i => i.ItemKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var extra in parentByKey.Keys.Where(k => !expectedKeys.Contains(k)))
+        foreach (var extra in byItemKey.Keys.Where(k => !expectedKeys.Contains(k)))
             findings.Add($"dictionary: '{extra}' is declared in code but isn't in uSync.");
 
-        return parentByKey.Count;
+        return byItemKey.Count;
     }
 
     private static Assembly? Compile(string outputFolder, AssemblyLoadContext loadContext, List<string> findings)

@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using uCodeFirst.Attributes;
 using uCodeFirst.DataTypes;
 
@@ -323,7 +325,7 @@ internal sealed class DocumentTypeScanner
                     continue;
 
                 var itemKey = attribute.Alias ?? (string)field.GetRawConstantValue()!;
-                definitions.Add(new DictionaryItemDefinition(field, itemKey, GetParentChain(type)));
+                definitions.Add(new DictionaryItemDefinition(field, itemKey, attribute.Key, GetParentChain(type)));
             }
         }
 
@@ -334,20 +336,29 @@ internal sealed class DocumentTypeScanner
     // declaring type is treated as pure C#-side grouping and never becomes an item itself. A
     // [DictionaryItem(Alias = "...")] on the class overrides its key (needed for keys a C#
     // identifier can't spell, e.g. containing spaces); otherwise the class name is used verbatim.
-    private static IReadOnlyList<string> GetParentChain(Type declaringType)
+    // The class's [DictionaryItem(Guid = ...)] is the parent's Umbraco key; a class without the
+    // attribute gets one derived from its path (like folders), so it's stable across restarts.
+    private static IReadOnlyList<DictionaryParentDefinition> GetParentChain(Type declaringType)
     {
-        var chain = new List<string>();
-        var current = declaringType;
+        var classes = new List<Type>();
+        for (var current = declaringType; current.IsNested; current = current.DeclaringType!)
+            classes.Insert(0, current);
 
-        while (current.IsNested)
+        var chain = new List<DictionaryParentDefinition>();
+        var path = new List<string>();
+        foreach (var type in classes)
         {
-            var alias = current.GetCustomAttribute<DictionaryItemAttribute>()?.Alias ?? current.Name;
-            chain.Insert(0, alias);
-            current = current.DeclaringType!;
+            var attribute = type.GetCustomAttribute<DictionaryItemAttribute>();
+            var itemKey = attribute?.Alias ?? type.Name;
+            path.Add(itemKey);
+            chain.Add(new DictionaryParentDefinition(itemKey, attribute?.Key ?? DerivedDictionaryKey(path)));
         }
 
         return chain;
     }
+
+    private static Guid DerivedDictionaryKey(IEnumerable<string> path) =>
+        new(MD5.HashData(Encoding.UTF8.GetBytes($"consid.codefirst:dictionary:{string.Join('/', path).ToLowerInvariant()}")));
 
     public IReadOnlyList<LanguageSetDefinition> ScanLanguages(IEnumerable<Assembly> assemblies)
     {

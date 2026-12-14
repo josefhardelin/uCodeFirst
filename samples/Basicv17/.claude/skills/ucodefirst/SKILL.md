@@ -29,7 +29,7 @@ expressed as C# attributes in this specific library, and this project's own conv
 | Template | A `[Template]`-decorated `const string` field on a `static class`; the field's own literal value is the alias, referenced by `[DocumentType(DefaultTemplate: Templates.X)]` — no separate alias string to keep in sync (see `Models/Templates.cs`) |
 | Master/parent template | `Master =` property on `[Template]`, set to another `const string` field declared in the same class, e.g. `Master = Layout` |
 | Allowed children | `[AllowedChildren(typeof(X), typeof(Y))]` on the parent doctype |
-| Dictionary item | `[DictionaryItem]` on a `const string` field; nested static classes become parent items. Key defaults to the const's `nameof(...)` value (field) or the class name (parent) — set `Alias = "..."` on either when the real Umbraco key needs characters a C# identifier can't hold, e.g. spaces (see `Models/Dictionary/DictionaryKeys.cs`) |
+| Dictionary item | `[DictionaryItem(Guid = ...)]` on a `const string` field; nested static classes become parent items. Key defaults to the const's `nameof(...)` value (field) or the class name (parent) — set `Alias = "..."` on either when the real Umbraco key needs characters a C# identifier can't hold, e.g. spaces. A parent class only needs the attribute for `Alias`; with it, it needs a `Guid` too (see `Models/Dictionary/DictionaryKeys.cs`) |
 | Language | `[Language(IsoCode: "...", Fallback:, IsMandatory:)]` on an enum member, `[Languages(DefaultLanguage:)]` on the enum itself |
 | Backoffice folder (Content Types tree grouping) | `Folder: "Pages"` / `"Pages/Articles"` param, any type-declaring attribute |
 

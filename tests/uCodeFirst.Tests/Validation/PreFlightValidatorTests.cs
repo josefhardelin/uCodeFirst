@@ -341,8 +341,8 @@ public class PreFlightValidatorTests
 
         var definitions = new[]
         {
-            new DictionaryItemDefinition(fieldA, "Greeting", Array.Empty<string>()),
-            new DictionaryItemDefinition(fieldB, "Greeting", Array.Empty<string>()),
+            new DictionaryItemDefinition(fieldA, "Greeting", Guid.NewGuid(), []),
+            new DictionaryItemDefinition(fieldB, "Greeting", Guid.NewGuid(), []),
         };
 
         var errors = new PreFlightValidator().Validate(Array.Empty<DocumentTypeDefinition>(), dictionaryDefinitions: definitions);
@@ -360,12 +360,47 @@ public class PreFlightValidatorTests
 
         var definitions = new[]
         {
-            new DictionaryItemDefinition(field, nameof(DictionaryContainerFixture), new[] { nameof(DictionaryContainerFixture) }),
+            new DictionaryItemDefinition(field, nameof(DictionaryContainerFixture), Guid.NewGuid(), [new DictionaryParentDefinition(nameof(DictionaryContainerFixture), Guid.NewGuid())]),
         };
 
         var errors = new PreFlightValidator().Validate(Array.Empty<DocumentTypeDefinition>(), dictionaryDefinitions: definitions);
 
         Assert.That(errors, Has.Some.Contains("Duplicate dictionary item key"));
+    }
+
+    [Test]
+    public void DictionaryItems_TwoItemsWithSameGuid_ProducesError()
+    {
+        var key = Guid.NewGuid();
+        var fieldA = typeof(DictionaryFixtureA).GetField(nameof(DictionaryFixtureA.Greeting))!;
+        var fieldB = typeof(DictionaryFixtureB).GetField(nameof(DictionaryFixtureB.Greeting))!;
+
+        var definitions = new[]
+        {
+            new DictionaryItemDefinition(fieldA, "Hello", key, []),
+            new DictionaryItemDefinition(fieldB, "Goodbye", key, []),
+        };
+
+        var errors = new PreFlightValidator().Validate(Array.Empty<DocumentTypeDefinition>(), dictionaryDefinitions: definitions);
+
+        Assert.That(errors, Has.Some.Contains("Duplicate dictionary item GUID"));
+    }
+
+    [Test]
+    public void DictionaryItems_SameContainerWithDifferentGuids_ProducesError()
+    {
+        var fieldA = typeof(DictionaryFixtureA).GetField(nameof(DictionaryFixtureA.Greeting))!;
+        var fieldB = typeof(DictionaryFixtureB).GetField(nameof(DictionaryFixtureB.Greeting))!;
+
+        var definitions = new[]
+        {
+            new DictionaryItemDefinition(fieldA, "Hello", Guid.NewGuid(), [new DictionaryParentDefinition("Buttons", Guid.NewGuid())]),
+            new DictionaryItemDefinition(fieldB, "Goodbye", Guid.NewGuid(), [new DictionaryParentDefinition("Buttons", Guid.NewGuid())]),
+        };
+
+        var errors = new PreFlightValidator().Validate(Array.Empty<DocumentTypeDefinition>(), dictionaryDefinitions: definitions);
+
+        Assert.That(errors, Has.Some.Contains("Dictionary container 'Buttons' is declared with different GUIDs"));
     }
 
     private static class DictionaryContainerFixture { }
@@ -395,7 +430,7 @@ public class PreFlightValidatorTests
             allowedChildTypes: new[] { typeof(ValidChildFixture) });
 
         var dictionaryField = typeof(DictionaryFixtureA).GetField(nameof(DictionaryFixtureA.Greeting))!;
-        var dictionaryDefinitions = new[] { new DictionaryItemDefinition(dictionaryField, "Greeting", Array.Empty<string>()) };
+        var dictionaryDefinitions = new[] { new DictionaryItemDefinition(dictionaryField, "Greeting", Guid.NewGuid(), []) };
 
         var errors = new PreFlightValidator().Validate(new[] { child, parent }, dictionaryDefinitions: dictionaryDefinitions);
 

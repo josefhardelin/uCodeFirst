@@ -7,7 +7,9 @@ namespace uCodeFirst.Importer.Generation;
 /// Turns uSync dictionary items into one <c>[DictionaryItem]</c> keys class: root items become fields of the class,
 /// items with children become nested static classes (which is how uCodeFirst declares a parent item), their children
 /// fields inside. Every field's value is the item's real key, so <c>DictionaryKeys.Search.NoResults</c> works directly
-/// in <c>Umbraco.GetDictionaryValue(...)</c>. Only keys and hierarchy: sync never manages translation text.
+/// in <c>Umbraco.GetDictionaryValue(...)</c>. Every item, parent classes included, carries its uSync key as its
+/// <c>Guid</c>, so the adopted site keeps its existing item identities. Only keys and hierarchy: sync never manages
+/// translation text.
 /// </summary>
 internal sealed class DictionaryGenerator(string @namespace, string className = "DictionaryKeys", string newLine = "\n")
 {
@@ -99,7 +101,7 @@ internal sealed class DictionaryGenerator(string @namespace, string className = 
             Separate();
             var name = Unique(CSharp.ToPascalIdentifier(leaf.Item.ItemKey), used);
             var value = name == leaf.Item.ItemKey ? $"nameof({name})" : CSharp.Literal(leaf.Item.ItemKey);
-            code.Append(indent).Append("[DictionaryItem]").Append(nl);
+            code.Append(indent).Append(Attribute(alias: null, leaf.Item.Key)).Append(nl);
             code.Append(indent).Append("public const string ").Append(name).Append(" = ").Append(value).Append(';').Append(nl);
         }
 
@@ -107,14 +109,18 @@ internal sealed class DictionaryGenerator(string @namespace, string className = 
         {
             Separate();
             var name = Unique(CSharp.ToPascalIdentifier(parent.Item.ItemKey), used);
-            if (name != parent.Item.ItemKey)
-                code.Append(indent).Append("[DictionaryItem(Alias = ").Append(CSharp.Literal(parent.Item.ItemKey)).Append(")]").Append(nl);
+            var alias = name == parent.Item.ItemKey ? null : parent.Item.ItemKey;
+            code.Append(indent).Append(Attribute(alias, parent.Item.Key)).Append(nl);
             code.Append(indent).Append("public static class ").Append(name).Append(nl);
             code.Append(indent).Append('{').Append(nl);
             WriteMembers(code, parent.Children, indent + "    ", name, parent.Item.ItemKey);
             code.Append(indent).Append('}').Append(nl);
         }
     }
+
+    private static string Attribute(string? alias, Guid key) => alias is null
+        ? $"[DictionaryItem(Guid = \"{key:D}\")]"
+        : $"[DictionaryItem(Alias = {CSharp.Literal(alias)}, Guid = \"{key:D}\")]";
 
     private static string Unique(string name, HashSet<string> used)
     {

@@ -9,27 +9,29 @@ namespace Basicv17.Models.Dictionary;
 // spaces, so use [DictionaryItem(Alias = "...")] — on a field to override the key that would
 // otherwise come from the const's nameof(...) value, or on a static class to override the parent
 // item's key that would otherwise come from the class name — when the real Umbraco key needs them.
+// Every [DictionaryItem] needs a Guid (UCF001), used as the Umbraco key when sync creates the
+// item. A parent class without the attribute (Buttons) gets a key derived from its path.
 public static class DictionaryKeys
 {
     public static class Buttons
     {
-        [DictionaryItem]
+        [DictionaryItem(Guid = "082d3c44-898d-49b8-966b-8ba6313b0f1a")]
         public const string Submit = nameof(Submit);
 
-        [DictionaryItem]
+        [DictionaryItem(Guid = "cf724429-4505-496d-9d14-bc517c810db0")]
         public const string Cancel = nameof(Cancel);
 
-        [DictionaryItem(Alias = "Button Text")]
+        [DictionaryItem(Alias = "Button Text", Guid = "b70691b2-5d42-4580-819f-ebd9efb7d120")]
         public const string ButtonText = nameof(ButtonText);
     }
 
-    [DictionaryItem(Alias = "Site Footer")]
+    [DictionaryItem(Alias = "Site Footer", Guid = "f12a9508-07fc-4372-b517-b18060cbc32b")]
     public static class SiteFooter
     {
-        [DictionaryItem]
+        [DictionaryItem(Guid = "d0740a81-a456-486a-b0ee-1ada05c74fc2")]
         public const string Copyright = nameof(Copyright);
     }
 
-    [DictionaryItem]
+    [DictionaryItem(Guid = "1388167a-239f-479d-b4d7-7cd1245b8682")]
     public const string SiteTitle = nameof(SiteTitle);
 }

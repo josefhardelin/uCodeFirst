@@ -13,12 +13,12 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Missing GUID on code-first type",
+        title: "Missing GUID on code-first type or dictionary item",
         messageFormat: "[{0}] on '{1}' is missing a Guid — use the code fixer to generate one",
         category: "uCodeFirst",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "All code-first type attributes require a stable, unique GUID. Use the code fixer to generate one.");
+        description: "All code-first type and dictionary item attributes require a stable, unique GUID. Use the code fixer to generate one.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -28,7 +28,8 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
         "ElementType", "ElementTypeAttribute",
         "CompositionType", "CompositionTypeAttribute",
         "DataType", "DataTypeAttribute",
-        "SeedContent", "SeedContentAttribute");
+        "SeedContent", "SeedContentAttribute",
+        "DictionaryItem", "DictionaryItemAttribute");
 
     public override void Initialize(AnalysisContext context)
     {
@@ -51,8 +52,8 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
         if (attrName is null || !WatchedAttributes.Contains(attrName))
             return;
 
-        // Only fire on class/interface declarations
-        if (attributeSyntax.Parent?.Parent is not (ClassDeclarationSyntax or InterfaceDeclarationSyntax))
+        // Only fire on class/interface declarations, and on fields ([DictionaryItem] const strings)
+        if (attributeSyntax.Parent?.Parent is not (ClassDeclarationSyntax or InterfaceDeclarationSyntax or FieldDeclarationSyntax))
             return;
 
         var args = attributeSyntax.ArgumentList?.Arguments ?? default;
@@ -82,6 +83,7 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
         {
             ClassDeclarationSyntax c => c.Identifier.Text,
             InterfaceDeclarationSyntax i => i.Identifier.Text,
+            FieldDeclarationSyntax f => f.Declaration.Variables.FirstOrDefault()?.Identifier.Text ?? "?",
             _ => "?"
         };
 

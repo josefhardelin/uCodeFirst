@@ -8,7 +8,8 @@ namespace uCodeFirst.Attributes;
 /// that class (nesting can be arbitrarily deep); fields declared at the top level become
 /// root dictionary items. Set <see cref="Alias"/> when the Umbraco item key needs characters a
 /// C# identifier can't hold (e.g. spaces); it can also be placed on the static class itself to
-/// override a parent item's key the same way.
+/// override a parent item's key the same way. Sync creates a missing item with <see cref="Guid"/>
+/// as its Umbraco key; a parent class without the attribute gets a key derived from its path.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
 public sealed class DictionaryItemAttribute : Attribute
@@ -18,4 +19,10 @@ public sealed class DictionaryItemAttribute : Attribute
     /// target) or the class name (class target) when left unset.
     /// </summary>
     public string? Alias { get; set; }
+
+    /// <summary>Stable unique identifier, used as the Umbraco key when sync creates the item.</summary>
+    public string Guid { get; set; } = "";
+
+    /// <summary>The parsed <see cref="System.Guid"/> value of <see cref="Guid"/>.</summary>
+    public System.Guid Key => System.Guid.Parse(Guid);
 }

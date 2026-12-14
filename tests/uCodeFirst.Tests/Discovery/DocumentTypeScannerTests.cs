@@ -129,25 +129,25 @@ public class DocumentTypeScannerTests
     [MediaType(Name: "External Stub", External: true, Guid = "10000000-0000-0000-0000-000000000009")]
     private sealed class ExternalStubMediaTypeFixture { }
 
-    [DictionaryItem]
+    [DictionaryItem(Guid = "30000000-0000-0000-0000-000000000001")]
     public const string RootGreeting = nameof(RootGreeting);
 
-    [DictionaryItem(Alias = "Button Text")]
+    [DictionaryItem(Alias = "Button Text", Guid = "30000000-0000-0000-0000-000000000002")]
     public const string ButtonTextKey = nameof(ButtonTextKey);
 
     private static class Emails
     {
         public static class Welcome
         {
-            [DictionaryItem]
+            [DictionaryItem(Guid = "30000000-0000-0000-0000-000000000003")]
             public const string Subject = nameof(Subject);
         }
     }
 
-    [DictionaryItem(Alias = "Button Group")]
+    [DictionaryItem(Alias = "Button Group", Guid = "30000000-0000-0000-0000-000000000004")]
     private static class AliasedParentFixture
     {
-        [DictionaryItem]
+        [DictionaryItem(Guid = "30000000-0000-0000-0000-000000000005")]
         public const string Label = nameof(Label);
     }
 
@@ -408,7 +408,31 @@ public class DocumentTypeScannerTests
             .Single(d => d.Field.DeclaringType == typeof(Emails.Welcome));
 
         Assert.That(def.ItemKey, Is.EqualTo("Subject"));
-        Assert.That(def.ParentChain, Is.EqualTo(new[] { "Emails", "Welcome" }));
+        Assert.That(def.ParentChain.Select(p => p.ItemKey), Is.EqualTo(new[] { "Emails", "Welcome" }));
+    }
+
+    [Test]
+    public void ScanDictionaryItems_Field_UsesItsGuidAsKey()
+    {
+        var def = new DocumentTypeScanner().ScanDictionaryItems(Assemblies)
+            .Single(d => d.Field.DeclaringType == typeof(Emails.Welcome));
+
+        Assert.That(def.Key, Is.EqualTo(Guid.Parse("30000000-0000-0000-0000-000000000003")));
+    }
+
+    [Test]
+    public void ScanDictionaryItems_ParentClassWithoutAttribute_GetsKeyDerivedFromItsPath()
+    {
+        var scan = () => new DocumentTypeScanner().ScanDictionaryItems(Assemblies)
+            .Single(d => d.Field.DeclaringType == typeof(Emails.Welcome)).ParentChain;
+
+        var first = scan();
+        Assert.Multiple(() =>
+        {
+            Assert.That(scan().Select(p => p.Key), Is.EqualTo(first.Select(p => p.Key)), "stable across scans");
+            Assert.That(first[0].Key, Is.Not.EqualTo(first[1].Key));
+            Assert.That(first.Select(p => p.Key), Has.None.EqualTo(Guid.Empty));
+        });
     }
 
     [Test]
@@ -431,13 +455,16 @@ public class DocumentTypeScannerTests
     }
 
     [Test]
-    public void ScanDictionaryItems_ParentClassWithAlias_UsesAliasInParentChain()
+    public void ScanDictionaryItems_ParentClassWithAttribute_UsesItsAliasAndGuid()
     {
         var def = new DocumentTypeScanner().ScanDictionaryItems(Assemblies)
             .Single(d => d.Field.DeclaringType == typeof(AliasedParentFixture));
 
         Assert.That(def.ItemKey, Is.EqualTo("Label"));
-        Assert.That(def.ParentChain, Is.EqualTo(new[] { "Button Group" }));
+        Assert.That(def.ParentChain, Is.EqualTo(new[]
+        {
+            new DictionaryParentDefinition("Button Group", Guid.Parse("30000000-0000-0000-0000-000000000004")),
+        }));
     }
 
     // --- SeedContent ------------------------------------------------------------------------------
