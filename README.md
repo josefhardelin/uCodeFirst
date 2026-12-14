@@ -341,12 +341,13 @@ This keeps production schema changes deliberate and uSync-controlled.
 
 ### The dry-run plan
 
-The plan diffs every code-first content type, media type and data type against the database. A type is only
+The plan diffs every code-first content type, media type, data type and dictionary item against the database. A type is only
 listed when something actually differs, with each difference spelled out
 (`property 'heroTitle': name 'Title' → 'Heading'`), so an **empty plan means sync would write nothing**. Sync
 uses the same diff and skips saving unchanged types — an unchanged schema causes no writes, and on a site that
-also runs uSync, no re-exports. Dictionary items, languages, templates and content seeds aren't part of the
-plan yet.
+also runs uSync, no re-exports. Dictionary items are listed when they'd be created, renamed (same `Guid`, new
+key text — translations kept) or moved to another parent. Languages, templates and content seeds aren't part of
+the plan yet.
 
 The same plan is available in the backoffice under **Settings → uCodeFirst**, computed live on demand.
 

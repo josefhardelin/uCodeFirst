@@ -3,14 +3,16 @@ using uCodeFirst.Attributes;
 namespace Basicv17.Models.Dictionary;
 
 // Code owns dictionary keys and hierarchy only — never translation values. Sync creates any
-// missing key with empty translations and never touches an existing item; content editors own
-// the actual translated text via the backoffice. Nested static classes create real parent
+// missing key with empty translations and never touches an existing item's translations;
+// content editors own the actual translated text via the backoffice. Nested static classes create real parent
 // dictionary items in the tree; top-level fields become root items. A C# identifier can't hold
 // spaces, so use [DictionaryItem(Alias = "...")] — on a field to override the key that would
 // otherwise come from the const's nameof(...) value, or on a static class to override the parent
 // item's key that would otherwise come from the class name — when the real Umbraco key needs them.
-// Every [DictionaryItem] needs a Guid (UCF001), used as the Umbraco key when sync creates the
-// item. A parent class without the attribute (Buttons) gets a key derived from its path.
+// Every [DictionaryItem] needs a Guid (UCF001): the item's identity, used as the Umbraco key when
+// sync creates it. Change a key's text and sync renames the item with that Guid in place,
+// keeping its translations. A parent class without the attribute (Buttons) gets a key derived
+// from its path.
 public static class DictionaryKeys
 {
     public static class Buttons

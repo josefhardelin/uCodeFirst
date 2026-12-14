@@ -16,7 +16,7 @@ const PLAN_ENDPOINT = '/umbraco/management/api/v1/code-first/plan';
  * way to see the plan without waiting for (or restarting) the app when uCodeFirst:Enabled is false.
  *
  * Scope note (mirrors the server-side caveat in CodeFirstSyncService.LogPlan): this preview covers
- * content types, media types and the data types they use — dictionary items, languages, templates and
+ * content types, media types, the data types they use and dictionary items — languages, templates and
  * content seeds are not yet covered by the plan/apply split and so are not shown here.
  *
  * Only types that actually differ from the code are listed under "to update", each with the individual
@@ -80,8 +80,8 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 		return html`
 			<uui-box headline="uCodeFirst — Dry-run plan">
 				<p>
-					Live preview of the next <code>uCodeFirst</code> sync. Covers content types, media types and
-					their data types — dictionary items, languages, templates and content seeds are not previewed yet.
+					Live preview of the next <code>uCodeFirst</code> sync. Covers content types, media types, their
+					data types and dictionary items — languages, templates and content seeds are not previewed yet.
 				</p>
 
 				${this._plan ? this._renderStatus(this._plan) : nothing}
@@ -140,6 +140,8 @@ class UCodeFirstPlanDashboardElement extends UmbLitElement {
 				${this._renderRow('Types to update', plan.toUpdate)}
 				${this._renderRow('Data types to create', plan.dataTypesToCreate ?? [])}
 				${this._renderRow('Data types to update', plan.dataTypesToUpdate ?? [])}
+				${this._renderRow('Dictionary items to create', plan.dictionaryItemsToCreate ?? [])}
+				${this._renderRow('Dictionary items to update', plan.dictionaryItemsToUpdate ?? [])}
 				${this._renderRow(
 					'Pruned properties',
 					prunedProperties,

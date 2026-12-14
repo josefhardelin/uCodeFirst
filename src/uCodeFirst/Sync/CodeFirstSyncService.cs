@@ -79,7 +79,7 @@ internal sealed class CodeFirstSyncService
     }
 
     // uCodeFirst:Enabled=false — computes the same plan as SyncAsync but never writes. Covers content types,
-    // media types and their data types (see CodeFirstPlanResult). Logged as a warning when anything differs,
+    // media types, their data types and dictionary items (see CodeFirstPlanResult). Logged as a warning when anything differs,
     // so a deployment whose database doesn't match the code (e.g. a forgotten uSync import) stands out.
     public async Task PlanAsync(IEnumerable<Assembly> assemblies, CodeFirstStrategy strategy, CancellationToken ct = default)
     {
@@ -121,6 +121,10 @@ internal sealed class CodeFirstSyncService
             scan.Definitions.SelectMany(d => d.Properties).Concat(scan.MediaDefinitions.SelectMany(d => d.Properties)),
             ct);
 
+        var dictionaryPlan = scan.DictionaryDefinitions.Count > 0
+            ? await _dictionaryItemSyncEngine.PlanAsync(scan.DictionaryDefinitions, ct)
+            : new TypeSyncPlan();
+
         static IEnumerable<PlanChange> ChangesOf(string kind, IEnumerable<PlanItem> items) =>
             items.SelectMany(i => (i.Changes ?? []).Select(c => new PlanChange(kind, i.Alias, c)));
 
@@ -133,9 +137,12 @@ internal sealed class CodeFirstSyncService
             ToUpdate = contentPlan.ToUpdate.Concat(mediaPlan.ToUpdate).Select(i => i.Alias).ToList(),
             DataTypesToCreate = dataTypePlan.ToCreate.Select(i => i.Alias).ToList(),
             DataTypesToUpdate = dataTypePlan.ToUpdate.Select(i => i.Alias).ToList(),
+            DictionaryItemsToCreate = dictionaryPlan.ToCreate.Select(i => i.Alias).ToList(),
+            DictionaryItemsToUpdate = dictionaryPlan.ToUpdate.Select(i => i.Alias).ToList(),
             Changes = ChangesOf("contentType", contentPlan.ToUpdate)
                 .Concat(ChangesOf("mediaType", mediaPlan.ToUpdate))
                 .Concat(ChangesOf("dataType", dataTypePlan.ToUpdate))
+                .Concat(ChangesOf("dictionaryItem", dictionaryPlan.ToUpdate))
                 .ToList(),
             PrunedProperties = contentPlan.PrunedProperties.Concat(mediaPlan.PrunedProperties).ToList(),
             PrunedGroups = contentPlan.PrunedGroups.Concat(mediaPlan.PrunedGroups).ToList(),
@@ -144,7 +151,7 @@ internal sealed class CodeFirstSyncService
 
     private void LogPlan(CodeFirstPlanResult result, CodeFirstStrategy strategy)
     {
-        const string scope = "Dictionary items, languages, templates and content seeds are not part of the dry run.";
+        const string scope = "Languages, templates and content seeds are not part of the dry run.";
 
         if (result.InSync)
         {
@@ -163,13 +170,15 @@ internal sealed class CodeFirstSyncService
 
         _logger.LogWarning(
             "uCodeFirst dry run (Enabled=false): the database differs from the code. " +
-            "Would create: {CreateCount} type(s) [{Creates}] and {DataTypeCreateCount} data type(s) [{DataTypeCreates}]. " +
-            "Would update: {UpdateCount} type(s) [{Updates}] and {DataTypeUpdateCount} data type(s) [{DataTypeUpdates}]. {PruneSummary} " +
+            "Would create: {CreateCount} type(s) [{Creates}], {DataTypeCreateCount} data type(s) [{DataTypeCreates}] and {DictionaryCreateCount} dictionary item(s) [{DictionaryCreates}]. " +
+            "Would update: {UpdateCount} type(s) [{Updates}], {DataTypeUpdateCount} data type(s) [{DataTypeUpdates}] and {DictionaryUpdateCount} dictionary item(s) [{DictionaryUpdates}]. {PruneSummary} " +
             scope + "\n{Details}",
             result.ToCreate.Count, string.Join(", ", result.ToCreate),
             result.DataTypesToCreate.Count, string.Join(", ", result.DataTypesToCreate),
+            result.DictionaryItemsToCreate.Count, string.Join(", ", result.DictionaryItemsToCreate),
             result.ToUpdate.Count, string.Join(", ", result.ToUpdate),
             result.DataTypesToUpdate.Count, string.Join(", ", result.DataTypesToUpdate),
+            result.DictionaryItemsToUpdate.Count, string.Join(", ", result.DictionaryItemsToUpdate),
             pruneSummary,
             details);
     }
