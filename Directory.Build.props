@@ -4,5 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
+    <!-- One version for both packages: the importer tool ships against the library's internals, so the two must
+         always be released together. Major tracks the Umbraco major this targets (uSync convention); minor and
+         patch are ours. -->
+    <UCodeFirstVersion>17.0.0-beta.12</UCodeFirstVersion>
   </PropertyGroup>
 </Project>

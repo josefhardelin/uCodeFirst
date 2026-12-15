@@ -364,13 +364,19 @@ The same plan is available in the backoffice under **Settings → uCodeFirst**, 
 
 ## Adopting an existing site (uSync or Umbraco Deploy + ModelsBuilder)
 
-`src/uCodeFirst.Importer` converts a site whose schema lives in uSync or Umbraco Deploy and whose models come from
-ModelsBuilder (`SourceCodeManual`/`SourceCodeAuto`). It's a re-runnable console tool, run from source:
+The importer converts a site whose schema lives in uSync or Umbraco Deploy and whose models come from
+ModelsBuilder (`SourceCodeManual`/`SourceCodeAuto`). It's a re-runnable .NET tool,
+[`Our.Umbraco.CodeFirst.Importer`](https://www.nuget.org/packages/Our.Umbraco.CodeFirst.Importer), run as
+`dotnet ucodefirst`. Use the same version as the `Our.Umbraco.CodeFirst` package the site references:
 
 ```bash
-dotnet run --project src/uCodeFirst.Importer -- \
-  --source ../MySite/uSync/v17 --models ../MySite/umbraco/models --out ./import --verify
+dotnet new tool-manifest   # once per repo, if there's no .config/dotnet-tools.json yet
+dotnet tool install Our.Umbraco.CodeFirst.Importer --prerelease
+dotnet ucodefirst --source MySite/uSync/v17 --models MySite/umbraco/models --out ./import --verify
 ```
+
+To run it once without installing: `dnx Our.Umbraco.CodeFirst.Importer --prerelease -- --source ...`. From a clone
+of this repo: `dotnet run --project src/uCodeFirst.Importer -- --source ...`.
 
 `--source` is detected by what it holds: a uSync export (`ContentTypes/` in it or in `v17/`), or an Umbraco Deploy
 export (`*.uda` files in it, `Revision/`, `Deploy/Revision/` or `umbraco/Deploy/Revision/` — so the site folder

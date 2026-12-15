@@ -1,22 +1,42 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    One-shot (re-runnable) migration tool: turns an existing site's uSync export + ModelsBuilder output into
-    uCodeFirst-attributed models. Run from source; not shipped as a package. See README.md, "Adopting an
-    existing site".
+    One-shot (re-runnable) migration tool: turns an existing site's uSync/Deploy export + ModelsBuilder output into
+    uCodeFirst-attributed models. Shipped as a .NET tool; the dotnet- prefix on the command name makes it runnable
+    as `dotnet ucodefirst`. See README.md, "Adopting an existing site".
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <IsPackable>false</IsPackable>
     <RootNamespace>uCodeFirst.Importer</RootNamespace>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dotnet-ucodefirst</ToolCommandName>
+    <PackageId>Our.Umbraco.CodeFirst.Importer</PackageId>
+    <Version>$(UCodeFirstVersion)</Version>
+    <Authors>Josef Härdelin</Authors>
+    <Description>Converts an existing Umbraco 17+ site's uSync or Umbraco Deploy export and ModelsBuilder models into
+      Our.Umbraco.CodeFirst models, data types and dictionary keys. Run as `dotnet ucodefirst`.</Description>
+    <PackageTags>umbraco;code-first;usync;modelsbuilder;migration;dotnet-tool</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/josefhardelin/uCodeFirst</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <Copyright>Copyright (c) Josef Härdelin 2026</Copyright>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0" PrivateAssets="All" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\uCodeFirst\uCodeFirst.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\uCodeFirst\icon.png" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

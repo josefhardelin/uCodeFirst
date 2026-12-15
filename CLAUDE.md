@@ -20,8 +20,9 @@ dotnet test
 # Run a single test (by name filter)
 dotnet test --filter "FullyQualifiedName~TestClassName"
 
-# Pack the library
+# Pack the library, and the importer as a .NET tool (both get UCodeFirstVersion from Directory.Build.props)
 dotnet pack src/uCodeFirst/uCodeFirst.csproj
+dotnet pack src/uCodeFirst.Importer/uCodeFirst.Importer.csproj
 ```
 
 Target framework is `net10.0` across all projects (set in `Directory.Build.props`). Nullable and implicit usings are enabled solution-wide.
@@ -29,7 +30,7 @@ Target framework is `net10.0` across all projects (set in `Directory.Build.props
 ## Architecture
 
 This is a library (`src/uCodeFirst`) that syncs C# class definitions into an Umbraco 17+ database on startup. `src/uCodeFirst.Importer` is a
-console tool (not packed) that converts an existing uSync (or Umbraco Deploy `.uda`) + ModelsBuilder site into attributed models, data types
+console tool, packed as the `dotnet ucodefirst` .NET tool (`Our.Umbraco.CodeFirst.Importer`, same version as the library via `UCodeFirstVersion` in `Directory.Build.props`), that converts an existing uSync (or Umbraco Deploy `.uda`) + ModelsBuilder site into attributed models, data types
 and dictionary keys; it reuses the library's internals (`ContentTypeLayout`, scanner, validator) via
 `InternalsVisibleTo`, and its `--verify` compiles the output and compares it with uSync. The test project lives in `tests/uCodeFirst.Tests` (NUnit). A sample Umbraco site sits in `samples/Basicv17`.
 

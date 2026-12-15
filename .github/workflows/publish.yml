@@ -1,4 +1,4 @@
-name: Publish NuGet package
+name: Publish NuGet packages
 
 on:
   release:
@@ -19,14 +19,18 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # The importer tool (Our.Umbraco.CodeFirst.Importer) ships with the same version as the library, since it
+      # uses the library's internals. Building it builds the library too.
       - name: Restore
-        run: dotnet restore src/uCodeFirst/uCodeFirst.csproj
+        run: dotnet restore src/uCodeFirst.Importer/uCodeFirst.Importer.csproj
 
       - name: Build
-        run: dotnet build src/uCodeFirst/uCodeFirst.csproj --configuration Release --no-restore
+        run: dotnet build src/uCodeFirst.Importer/uCodeFirst.Importer.csproj --configuration Release --no-restore
 
       - name: Pack
-        run: dotnet pack src/uCodeFirst/uCodeFirst.csproj --configuration Release --no-build --output ./artifacts
+        run: |
+          dotnet pack src/uCodeFirst/uCodeFirst.csproj --configuration Release --no-build --output ./artifacts
+          dotnet pack src/uCodeFirst.Importer/uCodeFirst.Importer.csproj --configuration Release --no-build --output ./artifacts
 
       # Exchanges the GitHub OIDC token for a NuGet API key valid for 1 hour.
       # Authorised by the Trusted Publishing policy on nuget.org, which is bound

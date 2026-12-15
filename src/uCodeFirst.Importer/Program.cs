@@ -5,7 +5,7 @@ const string usage = """
     uCodeFirst.Importer — convert a uSync (or Umbraco Deploy) + ModelsBuilder site to uCodeFirst models.
 
     Usage:
-      dotnet run --project src/uCodeFirst.Importer -- --source <folder> --models <folder> --out <folder> [options]
+      dotnet ucodefirst --source <folder> --models <folder> --out <folder> [options]
 
     Required:
       --source <folder>    The schema export, detected by what it holds:
