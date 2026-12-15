@@ -37,26 +37,26 @@ public partial class StartPage : PublishedContentModel, ISeoComposition
 
     [Group(Groups.Content, SortOrder: 0)]
     [TextString(Name = "Headline", Mandatory = true)]
-    public string? Headline => this.Value<string>(_publishedValueFallback, "headline");
+    public string? Headline => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 1)]
     [RichText(Name = "Body")]
-    public IHtmlEncodedString? Body => this.Value<IHtmlEncodedString>(_publishedValueFallback, "body");
+    public IHtmlEncodedString? Body => this.PropertyValue<IHtmlEncodedString>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 2)]
     [ContentBlocksList(Name = "Content Blocks")]
-    public BlockListModel? ContentBlocks => this.Value<BlockListModel>(_publishedValueFallback, "contentBlocks");
+    public BlockListModel? ContentBlocks => this.PropertyValue<BlockListModel>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 3)]
     [ContentBlocksGrid(Name = "Content Grid")]
-    public BlockGridModel? ContentGrid => this.Value<BlockGridModel>(_publishedValueFallback, "contentGrid");
+    public BlockGridModel? ContentGrid => this.PropertyValue<BlockGridModel>(_publishedValueFallback);
 
     // Editorial picks for the homepage, rooted dynamically under this site rather than a fixed node id
     // (see Models/DataTypes/FeaturedArticlesPicker.cs — roadmap #2, "Configured pickers with dynamic root").
     [Group(Groups.Content, SortOrder: 4)]
     [FeaturedArticlesPicker(Name = "Featured Articles")]
-    public IEnumerable<IPublishedContent>? FeaturedArticles => this.Value<IEnumerable<IPublishedContent>>(_publishedValueFallback, "featuredArticles");
+    public IEnumerable<IPublishedContent>? FeaturedArticles => this.PropertyValue<IEnumerable<IPublishedContent>>(_publishedValueFallback);
 
-    string? ISeoComposition.PageTitle => this.Value<string>(_publishedValueFallback, "pageTitle");
-    string? ISeoComposition.MetaDescription => this.Value<string>(_publishedValueFallback, "metaDescription");
+    string? ISeoComposition.PageTitle => this.PropertyValue<string>(_publishedValueFallback);
+    string? ISeoComposition.MetaDescription => this.PropertyValue<string>(_publishedValueFallback);
 }

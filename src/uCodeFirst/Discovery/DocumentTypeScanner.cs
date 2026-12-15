@@ -203,7 +203,7 @@ internal sealed class DocumentTypeScanner
         var groupAttr = prop.GetCustomAttribute<GroupAttribute>();
 
         return new PropertyDefinition(
-            Alias: dataType.Alias ?? ToAlias(prop.Name),
+            Alias: PropertyAlias.Of(prop, dataType),
             Name: dataType.Name ?? prop.Name,
             GroupName: groupAttr?.Name ?? Groups.Content,
             SortOrder: groupAttr?.SortOrder ?? 0,

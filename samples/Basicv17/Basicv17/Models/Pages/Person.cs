@@ -18,7 +18,7 @@ namespace Basicv17.Models.Pages;
 public partial class Person : PublishedContentModel
 {
     // protected, not private: classes that compose Person via inheritance (e.g. Author) reuse this
-    // field for their own Value<T> getters instead of re-resolving IPublishedValueFallback themselves.
+    // field for their own PropertyValue<T> getters instead of re-resolving IPublishedValueFallback themselves.
     protected readonly IPublishedValueFallback _publishedValueFallback;
 
     public Person(IPublishedContent content, IPublishedValueFallback fallback)
@@ -26,17 +26,17 @@ public partial class Person : PublishedContentModel
 
     [Group(Groups.Content, SortOrder: 0)]
     [TextString(Name = "Name", Mandatory = true)]
-    public string? PersonName => this.Value<string>(_publishedValueFallback, "personName");
+    public string? PersonName => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 1)]
     [EmailAddress(Name = "Email")]
-    public string? Email => this.Value<string>(_publishedValueFallback, "email");
+    public string? Email => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 2)]
     [TextString(Name = "Phone", Guid = "9b0f3e2a-6c1d-4b7e-8f25-3a9d4c6e1b70")]
-    public string? Phone => this.Value<string>(_publishedValueFallback, "phone");
+    public string? Phone => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 3)]
     [MediaPicker3(Name = "Photo")]
-    public IPublishedContent? Photo => this.Value<IPublishedContent>(_publishedValueFallback, "photo");
+    public IPublishedContent? Photo => this.PropertyValue<IPublishedContent>(_publishedValueFallback);
 }

@@ -24,11 +24,17 @@ internal sealed class ImportContext
 
     public required string DataTypesNamespace { get; init; }
 
+    /// <summary>ModelsBuilder's static mixin getters (<c>SeoMixin.GetMetaTitle</c>), by class and method name.</summary>
+    public IReadOnlyDictionary<(string Class, string Method), ValueRead> StaticGetters { get; init; } = new Dictionary<(string, string), ValueRead>();
+
     /// <summary>Template alias → the generated const that holds it ("home" → "Templates.Home").</summary>
     public IReadOnlyDictionary<string, string> TemplateConstByAlias { get; init; } = new Dictionary<string, string>();
 
     public List<string> Warnings { get; } = [];
 }
+
+/// <summary>A ModelsBuilder <c>x.Value&lt;T&gt;(fallback, "alias")</c> read: its type argument and alias.</summary>
+internal sealed record ValueRead(string TypeArgument, string Alias);
 
 /// <summary>
 /// Adds uCodeFirst attributes to one ModelsBuilder file and leaves everything else in it byte-for-byte as it was:
@@ -70,11 +76,26 @@ internal sealed class ModelFileRewriter(ImportContext context)
             var typeLines = TypeAttributes(contentType, model, own.Select(p => ownByAlias[p.Alias!]).ToList());
             changes.Add(InsertLinesBefore(source, model.Declaration.SpanStart, typeLines, unit, file.NewLine));
 
-            foreach (var (syntax, implements, alias) in own)
+            // [ImplementPropertyType] is only read by ModelsBuilder: own properties get uCodeFirst's attributes in its
+            // place, and every getter reads by the property name instead (PropertyValue), or by the alias where
+            // nothing in code would tell PropertyValue it differs from the name.
+            var withAttributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (syntax, implements, alias) in declaredProperties)
             {
-                var lines = PropertyAttributes(contentType, ownByAlias[alias!], syntax.Identifier.Text);
-                changes.Add(InsertLinesBefore(source, implements!.Value.List.SpanStart, lines, unit, file.NewLine));
+                var ownProperty = ownByAlias.GetValueOrDefault(alias!);
+                var lines = ownProperty is null ? [] : PropertyAttributes(contentType, ownProperty, syntax.Identifier.Text);
+                if (ownProperty is not null && context.DataTypesByKey.ContainsKey(ownProperty.DataTypeKey))
+                    withAttributes.Add(alias!);
+                changes.AddRange(ReplaceAttributeList(source, implements!.Value, lines, unit, file.NewLine));
+
+                if (Getter(model, syntax) is { } getter)
+                    changes.Add(new TextChange(getter.Span, ValueCall(getter, syntax.Identifier.Text, withAttributes.Contains(getter.Read.Alias))));
             }
+
+            // Inlined into every getter above (in this file and the composing types'), so nothing calls them.
+            foreach (var method in model.Declaration.Members.OfType<MethodDeclarationSyntax>()
+                         .Where(m => context.StaticGetters.ContainsKey((model.Name, m.Identifier.Text))))
+                changes.Add(new TextChange(WholeLines(source, method.FullSpan), ""));
         }
 
         foreach (var face in file.Interfaces)
@@ -293,7 +314,127 @@ internal sealed class ModelFileRewriter(ImportContext context)
         }
     }
 
+    // ---- Getters --------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// ModelsBuilder's static mixin getters in <paramref name="files"/>: <c>static T GetX(IX that, IPublishedValueFallback f)
+    /// => that.Value&lt;T&gt;(f, "alias")</c>, by class and method name.
+    /// </summary>
+    public static Dictionary<(string Class, string Method), ValueRead> FindStaticGetters(IEnumerable<ModelFile> files)
+    {
+        var getters = new Dictionary<(string, string), ValueRead>();
+        foreach (var type in files.SelectMany(f => f.Root.DescendantNodes().OfType<ClassDeclarationSyntax>()))
+        {
+            foreach (var method in type.Members.OfType<MethodDeclarationSyntax>())
+            {
+                if (method.Modifiers.Any(SyntaxKind.StaticKeyword) && method.ParameterList.Parameters.Count == 2
+                    && method.ExpressionBody?.Expression is InvocationExpressionSyntax body
+                    && ValueRead(body, method.ParameterList.Parameters[0].Identifier.Text) is { } read)
+                    getters[(type.Identifier.Text, method.Identifier.Text)] = read.Read;
+            }
+        }
+
+        return getters;
+    }
+
+    // "receiver.Value<T>(fallback, "alias")", with the receiver named.
+    private static (ValueRead Read, ExpressionSyntax Fallback)? ValueRead(InvocationExpressionSyntax invocation, string receiver) =>
+        invocation is
+        {
+            Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.Text: "Value", TypeArgumentList.Arguments: [var type] } } access,
+            ArgumentList.Arguments: [var fallback, { Expression: LiteralExpressionSyntax alias }],
+        } && alias.IsKind(SyntaxKind.StringLiteralExpression) && access.Expression.ToString() == receiver
+            ? (new ValueRead(type.ToString(), alias.Token.ValueText), fallback.Expression)
+            : null;
+
+    // A property's getter: "this.Value<T>(fallback, "alias")", or a call to a static mixin getter "[X.]GetY(this, fallback)".
+    private (TextSpan Span, ValueRead Read, string Fallback)? Getter(ModelClass model, PropertyDeclarationSyntax property)
+    {
+        if (property.ExpressionBody?.Expression is not InvocationExpressionSyntax invocation)
+            return null;
+
+        if (ValueRead(invocation, "this") is { } read)
+            return (invocation.Span, read.Read, read.Fallback.ToString());
+
+        var (owner, method) = invocation.Expression switch
+        {
+            IdentifierNameSyntax name => (model.Name, name.Identifier.Text),
+            MemberAccessExpressionSyntax { Expression: var qualifier, Name: IdentifierNameSyntax name } => (LastName(qualifier), name.Identifier.Text),
+            _ => (null, null),
+        };
+        return owner is not null && invocation.ArgumentList.Arguments is [{ Expression: ThisExpressionSyntax }, var fallback]
+            && context.StaticGetters.TryGetValue((owner, method!), out var getter)
+            ? (invocation.Span, getter, fallback.Expression.ToString())
+            : null;
+    }
+
+    private static string? LastName(ExpressionSyntax expression) => expression switch
+    {
+        MemberAccessExpressionSyntax access => access.Name.Identifier.Text,
+        AliasQualifiedNameSyntax aliased => aliased.Name.Identifier.Text,
+        QualifiedNameSyntax qualified => qualified.Right.Identifier.Text,
+        SimpleNameSyntax simple => simple.Identifier.Text,
+        _ => null,
+    };
+
+    // PropertyValue finds the alias from the property name, or the data type attribute's Alias on it or its composition.
+    // Where neither gives the alias (no attribute here, and it isn't the name's), the getter keeps it spelled out.
+    private string ValueCall((TextSpan Span, ValueRead Read, string Fallback) getter, string propertyName, bool hasAttributes)
+    {
+        var (_, read, fallback) = getter;
+        if (!hasAttributes && read.Alias != CSharp.DefaultAlias(propertyName))
+            return $"this.Value<{read.TypeArgument}>({fallback}, {CSharp.Literal(read.Alias)})";
+
+        _extraNamespaces.Add("uCodeFirst");
+        return $"this.PropertyValue<{read.TypeArgument}>({fallback})";
+    }
+
     // ---- Text edits ------------------------------------------------------------------------------------------
+
+    // The attribute list's whole line, swapped for lines (none: just removed); just the list if it shares its line.
+    private static IEnumerable<TextChange> ReplaceAttributeList(SourceText source, (AttributeListSyntax List, AttributeSyntax Attribute) attribute,
+        IReadOnlyList<string> lines, string unit, string newLine)
+    {
+        var list = attribute.List;
+        if (list.Attributes.Count > 1)
+        {
+            // [ImplementPropertyType("x"), Other] — keep the others.
+            var index = list.Attributes.IndexOf(attribute.Attribute);
+            var separator = index < list.Attributes.Count - 1 ? list.Attributes.GetSeparator(index) : list.Attributes.GetSeparator(index - 1);
+            var span = index < list.Attributes.Count - 1
+                ? TextSpan.FromBounds(attribute.Attribute.SpanStart, list.Attributes[index + 1].SpanStart)
+                : TextSpan.FromBounds(separator.SpanStart, attribute.Attribute.Span.End);
+            if (lines.Count > 0)
+                yield return InsertLinesBefore(source, list.SpanStart, lines, unit, newLine);
+            yield return new TextChange(span, "");
+            yield break;
+        }
+
+        var line = source.Lines.GetLineFromPosition(list.SpanStart);
+        if (string.IsNullOrWhiteSpace(source.ToString(TextSpan.FromBounds(line.Start, list.SpanStart)))
+            && string.IsNullOrWhiteSpace(source.ToString(TextSpan.FromBounds(list.Span.End, line.End))))
+        {
+            var insert = InsertLinesBefore(source, list.SpanStart, lines, unit, newLine);
+            yield return new TextChange(TextSpan.FromBounds(line.Start, line.EndIncludingLineBreak), lines.Count > 0 ? insert.NewText! : "");
+            yield break;
+        }
+
+        if (lines.Count > 0)
+            yield return InsertLinesBefore(source, list.SpanStart, lines, unit, newLine);
+        yield return new TextChange(TextSpan.FromBounds(list.SpanStart, list.GetLastToken().GetNextToken().SpanStart), "");
+    }
+
+    // The lines a span touches, and the blank line before it if that leaves two in a row.
+    private static TextSpan WholeLines(SourceText source, TextSpan span)
+    {
+        var first = source.Lines.GetLineFromPosition(span.Start);
+        var last = source.Lines.GetLineFromPosition(Math.Max(span.Start, span.End - 1));
+        var start = first.Start;
+        if (first.LineNumber > 0 && string.IsNullOrWhiteSpace(source.Lines[first.LineNumber - 1].ToString())
+            && last.LineNumber + 1 < source.Lines.Count && string.IsNullOrWhiteSpace(source.Lines[last.LineNumber + 1].ToString()))
+            start = source.Lines[first.LineNumber - 1].Start;
+        return TextSpan.FromBounds(start, last.EndIncludingLineBreak);
+    }
 
     private static TextChange InsertLinesBefore(SourceText source, int position, IReadOnlyList<string> lines, string unit, string newLine)
     {

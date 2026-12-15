@@ -18,13 +18,13 @@ public partial class CallToActionBlock : PublishedElementModel
 
     [Group(Groups.Content, SortOrder: 0)]
     [TextString(Name = "Title", Mandatory = true)]
-    public string? Title => this.Value<string>(_publishedValueFallback, "title");
+    public string? Title => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 1)]
     [TextString(Name = "Link URL")]
-    public string? LinkUrl => this.Value<string>(_publishedValueFallback, "linkUrl");
+    public string? LinkUrl => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 2)]
     [TextString(Name = "Link Label")]
-    public string? LinkLabel => this.Value<string>(_publishedValueFallback, "linkLabel");
+    public string? LinkLabel => this.PropertyValue<string>(_publishedValueFallback);
 }

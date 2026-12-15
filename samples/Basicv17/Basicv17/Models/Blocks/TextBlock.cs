@@ -18,9 +18,9 @@ public partial class TextBlock : PublishedElementModel
 
     [Group(Groups.Content, SortOrder: 0)]
     [TextString(Name = "Heading")]
-    public string? Heading => this.Value<string>(_publishedValueFallback, "heading");
+    public string? Heading => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 1)]
     [RichText(Name = "Text")]
-    public Umbraco.Cms.Core.Strings.IHtmlEncodedString? Text => this.Value<Umbraco.Cms.Core.Strings.IHtmlEncodedString>(_publishedValueFallback, "text");
+    public Umbraco.Cms.Core.Strings.IHtmlEncodedString? Text => this.PropertyValue<Umbraco.Cms.Core.Strings.IHtmlEncodedString>(_publishedValueFallback);
 }

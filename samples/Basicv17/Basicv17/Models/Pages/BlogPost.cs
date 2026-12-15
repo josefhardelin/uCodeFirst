@@ -32,51 +32,51 @@ public partial class BlogPost : PublishedContentModel
 
     [Group(Groups.Content, SortOrder: 0)]
     [TextString(Name = "Headline", Mandatory = true, VariesByCulture = true)]
-    public string? Headline => this.Value<string>(_publishedValueFallback, "headline");
+    public string? Headline => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 1)]
     [RichText(Name = "Body", VariesByCulture = true)]
-    public IHtmlEncodedString? Body => this.Value<IHtmlEncodedString>(_publishedValueFallback, "body");
+    public IHtmlEncodedString? Body => this.PropertyValue<IHtmlEncodedString>(_publishedValueFallback);
 
     // Picks the news article this post relates to. Restricted to News Article nodes only via
     // RelatedArticlePicker's AllowedContentTypes (see Models/DataTypes/RelatedArticlePicker.cs).
     [Group(Groups.Content, SortOrder: 2)]
     [RelatedArticlePicker(Name = "Related Article")]
-    public IPublishedContent? RelatedArticle => this.Value<IPublishedContent>(_publishedValueFallback, "relatedArticle");
+    public IPublishedContent? RelatedArticle => this.PropertyValue<IPublishedContent>(_publishedValueFallback);
 
     // Free-form keywords for filtering/search.
     // Fully qualified: "Tags" would otherwise be ambiguous with Microsoft.AspNetCore.Http.TagsAttribute,
     // which is in scope via the Web SDK's implicit global usings.
     [Group(Groups.Content, SortOrder: 3)]
     [uCodeFirst.DataTypes.Tags(Name = "Topics")]
-    public IEnumerable<string>? Topics => this.Value<IEnumerable<string>>(_publishedValueFallback, "topics");
+    public IEnumerable<string>? Topics => this.PropertyValue<IEnumerable<string>>(_publishedValueFallback);
 
     // External "further reading" links.
     [Group(Groups.Content, SortOrder: 4)]
     [MultiUrlPicker(Name = "Further Reading")]
-    public IEnumerable<Link>? FurtherReading => this.Value<IEnumerable<Link>>(_publishedValueFallback, "furtherReading");
+    public IEnumerable<Link>? FurtherReading => this.PropertyValue<IEnumerable<Link>>(_publishedValueFallback);
 
     // Editorial "importance" rating used to influence listing order.
     // Min/max/step are configured by subclassing SliderDataType (see Models/DataTypes/PrioritySlider.cs)
     // since DataTypeBase config properties are get-only and can't be set via named attribute arguments.
     [Group(Groups.Settings, SortOrder: 0)]
     [PrioritySlider(Name = "Priority")]
-    public string? Priority => this.Value<string>(_publishedValueFallback, "priority");
+    public string? Priority => this.PropertyValue<string>(_publishedValueFallback);
 
     // Accent color used for the post's category tag in the UI.
     [Group(Groups.Settings, SortOrder: 1)]
     [ColorPicker(Name = "Accent Color")]
-    public string? AccentColor => this.Value<string>(_publishedValueFallback, "accentColor");
+    public string? AccentColor => this.PropertyValue<string>(_publishedValueFallback);
 
     // Fixed option list configured in PostCategoryDropdown (see Models/DataTypes/PostCategoryDropdown.cs).
     [Group(Groups.Settings, SortOrder: 2)]
     [PostCategoryDropdown(Name = "Category")]
-    public string? Category => this.Value<string>(_publishedValueFallback, "category");
+    public string? Category => this.PropertyValue<string>(_publishedValueFallback);
 
     // Search-engine keywords, kept in a separate "seo" tag group with a pipe delimiter for
     // pasted lists (see Models/DataTypes/SeoKeywordsTags.cs) — contrast with Topics above, which
     // uses the plain [Tags] default (comma delimiter, "default" group).
     [Group(Groups.SEO, SortOrder: 0)]
     [SeoKeywordsTags(Name = "Keywords")]
-    public IEnumerable<string>? SeoKeywords => this.Value<IEnumerable<string>>(_publishedValueFallback, "seoKeywords");
+    public IEnumerable<string>? SeoKeywords => this.PropertyValue<IEnumerable<string>>(_publishedValueFallback);
 }

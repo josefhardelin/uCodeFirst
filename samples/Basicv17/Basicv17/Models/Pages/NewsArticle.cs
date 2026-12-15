@@ -27,23 +27,23 @@ public partial class NewsArticle : PublishedContentModel
     // Culture-varying: editors provide a translated headline per language.
     [Group(Groups.Content, SortOrder: 0)]
     [TextString(Name = "Headline", Mandatory = true, VariesByCulture = true)]
-    public string? Headline => this.Value<string>(_publishedValueFallback, "headline");
+    public string? Headline => this.PropertyValue<string>(_publishedValueFallback);
 
     // Culture-varying: the article body is translated per language.
     [Group(Groups.Content, SortOrder: 1)]
     [RichText(Name = "Body", VariesByCulture = true)]
-    public IHtmlEncodedString? Body => this.Value<IHtmlEncodedString>(_publishedValueFallback, "body");
+    public IHtmlEncodedString? Body => this.PropertyValue<IHtmlEncodedString>(_publishedValueFallback);
 
     // Invariant: the same author byline is shown regardless of culture.
     [Group(Groups.Content, SortOrder: 2)]
     [TextString(Name = "Author")]
-    public string? Author => this.Value<string>(_publishedValueFallback, "author");
+    public string? Author => this.PropertyValue<string>(_publishedValueFallback);
 
     [Group(Groups.Content, SortOrder: 3)]
     [DatePicker(Name = "Published Date")]
-    public DateTime? PublishedDate => this.Value<DateTime?>(_publishedValueFallback, "publishedDate");
+    public DateTime? PublishedDate => this.PropertyValue<DateTime?>(_publishedValueFallback);
 
     [Group(Groups.Settings, SortOrder: 0)]
     [TrueFalse(Name = "Is Breaking News")]
-    public bool IsBreakingNews => this.Value<bool>(_publishedValueFallback, "isBreakingNews");
+    public bool IsBreakingNews => this.PropertyValue<bool>(_publishedValueFallback);
 }

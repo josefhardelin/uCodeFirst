@@ -1,3 +1,4 @@
+using uCodeFirst;
 using uCodeFirst.Attributes;
 using uCodeFirst.BuiltIn;
 using uCodeFirst.DataTypes;
@@ -20,8 +21,8 @@ public partial class SiteImage : UmbracoImageModel
         : base(content, fallback) { }
 
     [TextString(Name = "Alt Text")]
-    public string? AltText => this.Value<string>(ValueFallback, "altText");
+    public string? AltText => this.PropertyValue<string>(ValueFallback);
 
     [TextArea(Name = "Caption")]
-    public string? Caption => this.Value<string>(ValueFallback, "caption");
+    public string? Caption => this.PropertyValue<string>(ValueFallback);
 }

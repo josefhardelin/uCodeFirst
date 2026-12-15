@@ -9,7 +9,7 @@ namespace Basicv17.Models.Pages;
 
 // Composes Person's fields (Name, Email, Phone, Photo) via plain C# inheritance instead of a
 // [CompositionType] interface. Since this project has no ModelsBuilder, every property needs a
-// hand-written Value<T>(...) getter -- inheriting Person's class gives Author all of Person's
+// hand-written PropertyValue<T>(...) getter -- inheriting Person's class gives Author all of Person's
 // already-written getters for free, where an interface composition would need each one
 // re-implemented explicitly here (see Models/Compositions/ISeoComposition.cs and StartPage.cs for
 // that pattern). The tradeoff: a class may only compose one other [DocumentType]/[ElementType] this
@@ -30,5 +30,5 @@ public partial class Author : Person
 
     [Group(Groups.Content, SortOrder: 4)]
     [RichText(Name = "Bio")]
-    public IHtmlEncodedString? Bio => this.Value<IHtmlEncodedString>(_publishedValueFallback, "bio");
+    public IHtmlEncodedString? Bio => this.PropertyValue<IHtmlEncodedString>(_publishedValueFallback);
 }

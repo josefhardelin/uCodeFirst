@@ -98,6 +98,7 @@ internal static class Importer
             ModelTypeNames = modelTypeNames,
             DataTypesNamespace = dataTypesNamespace,
             TemplateConstByAlias = generatedTemplates?.ConstByAlias ?? new Dictionary<string, string>(),
+            StaticGetters = ModelFileRewriter.FindStaticGetters(modelFiles.Where(f => IsImported(f, contentTypesByAlias))),
         };
         context.Warnings.AddRange(source.Warnings);
         context.Warnings.AddRange(templateWarnings);

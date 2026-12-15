@@ -21,7 +21,7 @@ expressed as C# attributes in this specific library, and this project's own conv
 | Document type (page / tree node) | `[DocumentType]` on a `partial class : PublishedContentModel` |
 | Element type (Block List/Grid item content, not a tree node) | `[ElementType]` on a `partial class : PublishedElementModel` |
 | Media type | `[MediaType]` on a `partial class`; inherit a `uCodeFirst.BuiltIn.Umbraco*Model` stub (e.g. `UmbracoImageModel`) to extend a built-in type |
-| Composition (mixin) | `[CompositionType]` on an `interface`, implemented by the doctype/element class (unlimited, the normal way to compose) — or a doctype/element class inheriting directly from *one* other `[DocumentType]`/`[ElementType]` class (e.g. `class Author : Person`), which also pulls in that base class's already-written `Value<T>` getters for free. See rule 9. A type used both on its own and as a composition can also get an interface marked `[CompositionOf(typeof(ThatType))]` — see rule 10 |
+| Composition (mixin) | `[CompositionType]` on an `interface`, implemented by the doctype/element class (unlimited, the normal way to compose) — or a doctype/element class inheriting directly from *one* other `[DocumentType]`/`[ElementType]` class (e.g. `class Author : Person`), which also pulls in that base class's already-written `PropertyValue<T>` getters for free. See rule 9. A type used both on its own and as a composition can also get an interface marked `[CompositionOf(typeof(ThatType))]` — see rule 10 |
 | Data type / property editor | An attribute on a property: `[TextString]`, `[TextArea]`, `[RichText]`, `[Numeric]`, `[TrueFalse]`, `[DatePicker]`, `[Dropdown]`, `[MediaPicker3]`, `[ContentPicker]`, `[MultiNodeTreePicker]`, `[MultiUrlPicker]`, `[Tags]`, `[ColorPicker]`, `[Slider]`, `[MemberPicker]`, `[UploadField]`, `[Label]`, `[CheckBoxList]`, `[RadioButtonList]`, `[ImageCropper]` |
 | Configured/shared editor (dropdown options, Block List/Grid contents, slider min/max, dynamic-root pickers) | A custom class subclassing the relevant `*DataType` base, decorated `[DataType]` — see `Models/DataTypes/*.cs` in this sample |
 | Editor with no typed base (package/custom editors, other core editors) | A `[DataType]` class subclassing `PassThroughDataType` with `EditorAlias`, `EditorUiAlias` and `Configuration` (raw JSON) — see `Models/DataTypes/EmailAddress.cs` |
@@ -55,8 +55,11 @@ expressed as C# attributes in this specific library, and this project's own conv
    (`NewsArticle` → `newsArticle`). Only set `Alias` explicitly when the request specifies one.
 5. **No ModelsBuilder.** Every doctype/element class needs `[PublishedModel("alias")]`, the standard
    constructor boilerplate (`IPublishedContent`/`IPublishedElement` + `IPublishedValueFallback` stored in
-   a private field), and explicit `Value<T>(_publishedValueFallback, "propertyAlias")` getters. Copy this
-   boilerplate verbatim from an existing sibling class in this sample rather than reconstructing it.
+   a private field), and `this.PropertyValue<T>(_publishedValueFallback)` getters (`using uCodeFirst;`). Copy
+   this boilerplate verbatim from an existing sibling class in this sample rather than reconstructing it.
+   `PropertyValue<T>` reads the alias sync uses (the attribute's `Alias`, else the camel-cased property
+   name, also through base classes and compositions) and finds the property by the caller's name — so
+   never write the alias string in a getter, and only call it directly from a property getter.
 6. **Configured editors can't be set via named attribute arguments** — `DataTypeBase`'s config properties
    (dropdown options, Block List/Grid contents, slider min/max/step, dynamic-root config) are get-only.
    They need their own `[DataType("...", Guid = "...")]`-decorated class subclassing the relevant
@@ -81,7 +84,7 @@ expressed as C# attributes in this specific library, and this project's own conv
      versa; pre-flight validation rejects this before touching the database.
    - Declare the base class's `IPublishedValueFallback` field `protected` (not `private`), e.g.
      `protected readonly IPublishedValueFallback _publishedValueFallback;`, so the derived class's own
-     `Value<T>` getters can reuse it instead of redeclaring the field. See `Models/Pages/Person.cs` and
+     `PropertyValue<T>` getters can reuse it instead of redeclaring the field. See `Models/Pages/Person.cs` and
      `Models/Pages/Author.cs` in this sample for the full pattern.
    - Prefer this over a `[CompositionType]` interface specifically when the composed-in properties
      should come with zero re-implementation (no ModelsBuilder means an interface composition needs
@@ -134,7 +137,7 @@ reusable nested content (Block List/Grid).
   (`[AllowedChildren]`).
 
 **Step 4 — generate the class.** Follow the exact pattern of an existing sibling model file in this
-project (constructor boilerplate, `[PublishedModel]`, `Value<T>` getters, `Group`/property-editor
+project (constructor boilerplate, `[PublishedModel]`, `PropertyValue<T>` getters, `Group`/property-editor
 attributes). Match the project's existing namespace/folder convention (e.g. `Models/Pages/`,
 `Models/Blocks/`).
 
