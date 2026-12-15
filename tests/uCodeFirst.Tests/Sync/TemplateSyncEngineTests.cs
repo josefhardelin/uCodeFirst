@@ -28,7 +28,7 @@ public class TemplateSyncEngineTests
             .ToList();
 
     [Test]
-    public async Task SyncAsync_UpdatesTemplateMaster_WhenLayoutLineDiffers()
+    public async Task SyncAsync_LeavesExistingViewUntouched_WhenMasterDiffers()
     {
         var layout = new FakeTemplate("_layout", masterAlias: null, content: null);
         var page = new FakeTemplate("page", masterAlias: "_oldmaster", content: "Layout = \"_oldmaster.cshtml\";\r\n<h1>Page</h1>");
@@ -38,43 +38,9 @@ public class TemplateSyncEngineTests
 
         await engine.SyncAsync(Scan());
 
-        Assert.That(service.UpdateCallCount, Is.EqualTo(1));
-        Assert.That(service.CreateCallCount, Is.EqualTo(0));
-        Assert.That(page.Content, Does.Contain("Layout = \"_layout.cshtml\";"));
-        Assert.That(page.Content, Does.Not.Contain("_oldmaster"));
-        Assert.That(page.Content, Does.Contain("<h1>Page</h1>"));
-    }
-
-    [Test]
-    public async Task SyncAsync_DoesNotUpdate_WhenMasterAlreadyMatches()
-    {
-        var layout = new FakeTemplate("_layout", masterAlias: null, content: null);
-        var page = new FakeTemplate("page", masterAlias: "_layout", content: "Layout = \"_layout.cshtml\";\r\n<h1>Page</h1>");
-
-        var service = new FakeTemplateService(layout, page);
-        var engine = new TemplateSyncEngine(service, NullLogger<TemplateSyncEngine>.Instance);
-
-        await engine.SyncAsync(Scan());
-
         Assert.That(service.UpdateCallCount, Is.EqualTo(0));
         Assert.That(service.CreateCallCount, Is.EqualTo(0));
-    }
-
-    [Test]
-    public async Task SyncAsync_LeavesTemplateAsIs_WhenLayoutDirectiveCannotBeLocated()
-    {
-        var layout = new FakeTemplate("_layout", masterAlias: null, content: null);
-        // Master drifted (per Umbraco's own MasterTemplateAlias), but no recognizable Layout line
-        // exists to safely rewrite — must not guess and risk corrupting hand-authored content.
-        var page = new FakeTemplate("page", masterAlias: "_oldmaster", content: "@inherits SomeBase\n<h1>No layout directive here</h1>");
-
-        var service = new FakeTemplateService(layout, page);
-        var engine = new TemplateSyncEngine(service, NullLogger<TemplateSyncEngine>.Instance);
-
-        await engine.SyncAsync(Scan());
-
-        Assert.That(service.UpdateCallCount, Is.EqualTo(0));
-        Assert.That(page.Content, Is.EqualTo("@inherits SomeBase\n<h1>No layout directive here</h1>"));
+        Assert.That(page.Content, Is.EqualTo("Layout = \"_oldmaster.cshtml\";\r\n<h1>Page</h1>"));
     }
 
     [Test]
@@ -88,6 +54,7 @@ public class TemplateSyncEngineTests
         Assert.That(service.CreateCallCount, Is.EqualTo(2));
         Assert.That((await service.GetAsync("_layout"))!.Key, Is.EqualTo(Guid.Parse("40000000-0000-0000-0000-000000000001")));
         Assert.That((await service.GetAsync("page"))!.Key, Is.EqualTo(Guid.Parse("40000000-0000-0000-0000-000000000002")));
+        Assert.That((await service.GetAsync("page"))!.Content, Does.Contain("Layout = \"_layout.cshtml\";"));
     }
 
     [Test]
