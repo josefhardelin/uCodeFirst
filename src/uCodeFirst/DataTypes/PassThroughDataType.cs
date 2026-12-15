@@ -71,11 +71,15 @@ public abstract class PassThroughDataType : DataTypeBase
     }
 
     // Plain CLR values (dictionaries, lists, strings, numbers, bools) rather than JsonNodes, so the
-    // configuration looks the same as one Umbraco deserializes from the database.
+    // configuration looks the same as one Umbraco deserializes from the database. An array of strings becomes a
+    // List<string>, not a List<object>: Umbraco's config validators check for IEnumerable<string> (e.g. the
+    // Dropdown/RadioButtonList "items" validator rejects anything else, failing the data type's creation).
     private static object? ToClrValue(JsonNode? node) => node switch
     {
         null => null,
         JsonObject obj => obj.ToDictionary(p => p.Key, p => ToClrValue(p.Value)),
+        JsonArray array when array.Count > 0 && array.All(i => i is JsonValue v && v.GetValueKind() == JsonValueKind.String) =>
+            array.Select(i => i!.GetValue<string>()).ToList(),
         JsonArray array => array.Select(ToClrValue).ToList(),
         JsonValue value => value.GetValueKind() switch
         {

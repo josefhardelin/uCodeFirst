@@ -61,11 +61,12 @@ internal sealed class DataTypeSyncEngine
         return plan;
     }
 
-    private async Task<Dictionary<Guid, IDataType>> EnsureFromPropertiesAsync(
+    internal async Task<Dictionary<Guid, IDataType>> EnsureFromPropertiesAsync(
         IEnumerable<PropertyDefinition> properties,
         CancellationToken ct)
     {
         var dataTypeByKey = new Dictionary<Guid, IDataType>();
+        var failures = new List<string>();
 
         foreach (var recipe in RecipesByKey(properties).Values)
         {
@@ -79,7 +80,7 @@ internal sealed class DataTypeSyncEngine
 
             if (!_propertyEditors.TryGet(recipe.EditorAlias, out var editor))
             {
-                _logger.LogWarning("Property editor '{Alias}' not registered — cannot create data type '{Name}'.", recipe.EditorAlias, recipe.Name);
+                failures.Add($"'{recipe.Name}' ({recipe.Key}): property editor '{recipe.EditorAlias}' isn't registered (missing package?).");
                 continue;
             }
 
@@ -103,11 +104,35 @@ internal sealed class DataTypeSyncEngine
             }
             else
             {
-                _logger.LogError("Failed to create data type '{Name}' ({Key}): {Status}.", recipe.Name, recipe.Key, result.Status);
+                failures.Add($"'{recipe.Name}' ({recipe.Key}): {result.Status}{ValidationDetails(editor, dataType.ConfigurationData)}.");
             }
         }
 
+        // Carrying on would sync the content types without every property that uses a missing data type, so
+        // stop here, like a pre-flight validation failure: nothing past this point is applied.
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Code-first sync stopped: {failures.Count} data type(s) could not be created:\n  - {string.Join("\n  - ", failures)}");
+        }
+
         return dataTypeByKey;
+    }
+
+    // DataTypeService only reports InvalidConfiguration; the editor's own validation says what's wrong.
+    private static string ValidationDetails(IDataEditor editor, IDictionary<string, object> configurationData)
+    {
+        try
+        {
+            var messages = editor.GetConfigurationEditor().Validate(configurationData)
+                .Select(r => r.MemberNames.Any() ? $"{string.Join(", ", r.MemberNames)}: {r.ErrorMessage}" : r.ErrorMessage)
+                .ToList();
+            return messages.Count > 0 ? $" — {string.Join("; ", messages)}" : "";
+        }
+        catch (Exception)
+        {
+            return "";
+        }
     }
 
     private Dictionary<Guid, EditorRecipe> RecipesByKey(IEnumerable<PropertyDefinition> properties)

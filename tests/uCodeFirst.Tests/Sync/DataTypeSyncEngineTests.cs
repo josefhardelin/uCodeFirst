@@ -7,6 +7,7 @@ using uCodeFirst.Discovery;
 using uCodeFirst.Sync;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Models;
+using Umbraco.Cms.Core.Models.Validation;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Serialization;
 using Umbraco.Cms.Core.Services;
@@ -32,7 +33,7 @@ public class DataTypeSyncEngineTests
     }
 
     private static IReadOnlyList<DocumentTypeDefinition> Scan() =>
-        new DocumentTypeScanner().Scan(new[] { typeof(TestDoc).Assembly });
+        new DocumentTypeScanner().Scan(new[] { typeof(TestDoc).Assembly }).Where(d => d.ClrType == typeof(TestDoc)).ToList();
 
     private static Guid ColoursKey => Guid.Parse("3fa85f64-5717-4562-b3fc-2c963f66afa6");
 
@@ -177,6 +178,48 @@ public class DataTypeSyncEngineTests
         Assert.That(existing.Name, Is.EqualTo("Colours"));
     }
 
+    [uCodeFirst.Attributes.DataType("Alignment", Guid = "0d8b3c7e-6f41-4a2b-9c55-8e1f2a3b4c5d")]
+    private sealed class AlignmentRadioList : PassThroughDataType
+    {
+        public override string EditorAlias => "Umbraco.RadioButtonList";
+        public override string EditorUiAlias => "Umb.PropertyEditorUi.RadioButtonList";
+        public override string? Configuration => """{ "items": [ "Left", "Right" ] }""";
+    }
+
+    private static PropertyDefinition AlignmentProperty() =>
+        new(Alias: "alignment", Name: "Alignment", GroupName: "Content", SortOrder: 0, Mandatory: false, Description: null, DataType: new AlignmentRadioList(), VariesByCulture: false);
+
+    // Regression: a pass-through value list's "items" used to parse as a List<object>, which Umbraco's own
+    // validator rejects ("not a valid value list configuration"), so creating the data type failed on an empty DB.
+    [Test]
+    public void PassThroughDataType_StringArrayConfiguration_PassesUmbracoValueListValidation()
+    {
+        var items = new AlignmentRadioList().BuildRecipe(Guid.NewGuid(), "Alignment").ConfigData["items"];
+
+        var errors = new ValueListUniqueValueValidator(new FakeJsonSerializer())
+            .Validate(items, null, null, PropertyValidationContext.Empty());
+
+        Assert.That(items, Is.InstanceOf<IEnumerable<string>>());
+        Assert.That(errors, Is.Empty);
+    }
+
+    [Test]
+    public void EnsureDataTypesAsync_CreateFails_StopsSyncListingEveryFailure()
+    {
+        var serializer = new FakeJsonSerializer();
+        var editors = new PropertyEditorCollection(new DataEditorCollection(() =>
+            [new FakeDataEditor("Umbraco.RadioButtonList"), new FakeDataEditor("Acme.DamPicker")]));
+        var service = new FakeDataTypeService { CreateStatus = DataTypeOperationStatus.InvalidConfiguration };
+        var engine = new DataTypeSyncEngine(service, editors, serializer, NullLogger<DataTypeSyncEngine>.Instance);
+
+        var ex = Assert.ThrowsAsync<InvalidOperationException>(() =>
+            engine.EnsureFromPropertiesAsync([AlignmentProperty(), DamProperty()], CancellationToken.None));
+
+        Assert.That(ex!.Message, Does.Contain("2 data type(s) could not be created"));
+        Assert.That(ex.Message, Does.Contain("'Alignment' (0d8b3c7e-6f41-4a2b-9c55-8e1f2a3b4c5d): InvalidConfiguration"));
+        Assert.That(ex.Message, Does.Contain("'DAM Picker'"));
+    }
+
     private sealed class FakeDataEditor(string alias) : IDataEditor
     {
         public string Alias { get; } = alias;
@@ -217,12 +260,15 @@ public class DataTypeSyncEngineTests
 
         public int CreateCallCount { get; private set; }
         public int UpdateCallCount { get; private set; }
+        public DataTypeOperationStatus CreateStatus { get; init; } = DataTypeOperationStatus.Success;
 
         public Task<IDataType?> GetAsync(Guid id) => Task.FromResult(_byKey.GetValueOrDefault(id));
 
         public Task<Attempt<IDataType, DataTypeOperationStatus>> CreateAsync(IDataType dataType, Guid userKey)
         {
             CreateCallCount++;
+            if (CreateStatus != DataTypeOperationStatus.Success)
+                return Task.FromResult(Attempt.FailWithStatus(CreateStatus, dataType));
             _byKey[dataType.Key] = dataType;
             return Task.FromResult(Attempt.SucceedWithStatus(DataTypeOperationStatus.Success, dataType));
         }
