@@ -33,7 +33,7 @@ public partial class Person : PublishedContentModel
     public string? Email => this.Value<string>(_publishedValueFallback, "email");
 
     [Group(Groups.Content, SortOrder: 2)]
-    [TextString(Name = "Phone")]
+    [TextString(Name = "Phone", Guid = "9b0f3e2a-6c1d-4b7e-8f25-3a9d4c6e1b70")]
     public string? Phone => this.Value<string>(_publishedValueFallback, "phone");
 
     [Group(Groups.Content, SortOrder: 3)]

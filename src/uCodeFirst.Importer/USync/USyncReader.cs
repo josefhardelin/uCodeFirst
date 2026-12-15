@@ -4,7 +4,7 @@ using System.Xml.Linq;
 namespace uCodeFirst.Importer.USync;
 
 /// <summary>
-/// Reads uSync v17 <c>ContentTypes</c> and <c>DataTypes</c> folders. Files whose root isn't a real item — uSync's
+/// Reads uSync v17 <c>ContentTypes</c>, <c>DataTypes</c>, <c>Dictionary</c> and <c>Templates</c> folders. Files whose root isn't a real item — uSync's
 /// <c>&lt;Empty Change="Delete|Rename" /&gt;</c> markers — are skipped.
 /// </summary>
 internal static class USyncReader
@@ -22,6 +22,17 @@ internal static class USyncReader
                 Key: Guid.Parse(Attr(x.Root, "Key")),
                 ItemKey: Attr(x.Root, "Alias"),
                 ParentItemKey: Text(x.Root.Element("Info")?.Element("Parent")),
+                SourceFile: x.File)).ToList()
+            : [];
+
+    /// <summary>Empty when the export has no <c>Templates</c> folder.</summary>
+    public static IReadOnlyList<USyncTemplate> ReadTemplates(string folder) =>
+        Directory.Exists(folder)
+            ? Load(folder, "Template").Select(x => new USyncTemplate(
+                Key: Guid.Parse(Attr(x.Root, "Key")),
+                Alias: Attr(x.Root, "Alias"),
+                Name: Text(x.Root.Element("Name")) ?? Attr(x.Root, "Alias"),
+                ParentAlias: Text(x.Root.Element("Parent")),
                 SourceFile: x.File)).ToList()
             : [];
 

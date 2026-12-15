@@ -43,7 +43,9 @@ expressed as C# attributes in this specific library, and this project's own conv
    `Mandatory`, `MandatoryMessage`, `ValidationRegex`, `ValidationRegexMessage`, `LabelOnTop`,
    `Description`, `VariesByCulture` all use `=`, e.g.
    `[TextString(Name = "Headline", Mandatory = true)]` — not `Name:`/`Mandatory:`. Same on `[Group]`'s
-   `Tab = "..."` and every `[PropertyGroup]` setting.
+   `Tab = "..."` and every `[PropertyGroup]` setting. An optional `Guid = "..."` pins the property type's
+   Umbraco key (the importer sets it from uSync); unlike type GUIDs it's not required, so don't add one
+   to a new property unless asked.
 3. By contrast, `[DocumentType]`/`[ElementType]`/`[MediaType]`/`[CompositionType]`'s *own* constructor
    parameters (`Name`, `Alias`, `Icon`, `Color`, `Description`, `AllowedAtRoot`, `Folder`,
    `DefaultTemplate`, `VariesByCulture`, `IsContainer`, `PreventCleanup`,

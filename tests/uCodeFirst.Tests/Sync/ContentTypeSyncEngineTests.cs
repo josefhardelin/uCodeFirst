@@ -273,6 +273,39 @@ public class ContentTypeSyncEngineTests
         Assert.That(changes, Has.None.Contains("legacyField"), "NonDestructive never touches undeclared properties.");
     }
 
+    private static readonly Guid HeadlinePropertyKey = Guid.Parse("50000000-0000-0000-0000-000000000001");
+    private static readonly Guid TeaserPropertyKey = Guid.Parse("50000000-0000-0000-0000-000000000002");
+
+    [Test]
+    public async Task SyncAsync_DeclaredPropertyKey_SetsKeyOnExistingAndNewProperties()
+    {
+        var service = new FakeContentTypeService(BuildExistingContentType());
+        var definition = Definition(new[]
+        {
+            Property("headline") with { Key = HeadlinePropertyKey },
+            Property("teaser") with { Key = TeaserPropertyKey },
+        });
+
+        var plan = await Engine(service).PlanAsync(new[] { definition }, CodeFirstStrategy.NonDestructive);
+        Assert.That(plan.ToUpdate.Single().Changes, Has.Some.Contains($"property 'headline': key"));
+
+        await Engine(service).SyncAsync(new[] { definition }, DataTypeByKey(), CodeFirstStrategy.NonDestructive);
+
+        var updated = (await service.GetAsync(TypeKey))!;
+        Assert.That(updated.PropertyTypes.Single(p => p.Alias == "headline").Key, Is.EqualTo(HeadlinePropertyKey));
+        Assert.That(updated.PropertyTypes.Single(p => p.Alias == "teaser").Key, Is.EqualTo(TeaserPropertyKey));
+    }
+
+    [Test]
+    public async Task PlanAsync_PropertyWithoutDeclaredKey_IgnoresItsKey()
+    {
+        var service = new FakeContentTypeService(BuildExistingContentType());
+
+        var plan = await Engine(service).PlanAsync(new[] { Definition(new[] { Property("headline") }) }, CodeFirstStrategy.NonDestructive);
+
+        Assert.That(plan.ToUpdate.SelectMany(i => i.Changes ?? []), Has.None.Contains("key"));
+    }
+
     // The plan and sync must agree: once sync has applied a definition, planning the same definition again
     // finds nothing left to do — for every kind of difference sync knows how to apply.
     [TestCase(false)]
@@ -283,8 +316,8 @@ public class ContentTypeSyncEngineTests
         var service = new FakeContentTypeService(BuildExistingContentType());
         var definition = Definition(new[]
         {
-            Rich("headline", "Meta Tags", tab: "SEO", sortOrder: 3),
-            Rich("teaser", "Content", sortOrder: 1),
+            Rich("headline", "Meta Tags", tab: "SEO", sortOrder: 3) with { Key = HeadlinePropertyKey },
+            Rich("teaser", "Content", sortOrder: 1) with { Key = TeaserPropertyKey },
             Rich("legacyField", "Hero"),
         }) with
         {

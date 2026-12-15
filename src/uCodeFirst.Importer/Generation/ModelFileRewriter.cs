@@ -24,6 +24,9 @@ internal sealed class ImportContext
 
     public required string DataTypesNamespace { get; init; }
 
+    /// <summary>Template alias → the generated const that holds it ("home" → "Templates.Home").</summary>
+    public IReadOnlyDictionary<string, string> TemplateConstByAlias { get; init; } = new Dictionary<string, string>();
+
     public List<string> Warnings { get; } = [];
 }
 
@@ -134,7 +137,7 @@ internal sealed class ModelFileRewriter(ImportContext context)
         if (contentType.Folder is not null)
             args.Add($"Folder: {CSharp.Literal(contentType.Folder)}");
         if (contentType.DefaultTemplate is not null && !contentType.IsElement)
-            args.Add($"DefaultTemplate: {CSharp.Literal(contentType.DefaultTemplate)}");
+            args.Add($"DefaultTemplate: {context.TemplateConstByAlias.GetValueOrDefault(contentType.DefaultTemplate, CSharp.Literal(contentType.DefaultTemplate))}");
         if (contentType.VariesByCulture)
             args.Add("VariesByCulture: true");
         if (IsContainer(contentType))
@@ -234,6 +237,8 @@ internal sealed class ModelFileRewriter(ImportContext context)
             args.Add("LabelOnTop = true");
         if (property.VariesByCulture)
             args.Add("VariesByCulture = true");
+        if (property.Key != Guid.Empty)
+            args.Add($"Guid = \"{property.Key:D}\"");
 
         var name = DataTypeAttribute(dataType.ClassName);
         lines.Add(args.Count == 0 ? $"[{name}]" : $"[{name}({string.Join(", ", args)})]");

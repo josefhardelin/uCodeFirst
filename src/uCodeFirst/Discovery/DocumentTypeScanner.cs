@@ -215,7 +215,8 @@ internal sealed class DocumentTypeScanner
             MandatoryMessage: dataType.MandatoryMessage,
             ValidationRegex: dataType.ValidationRegex,
             ValidationRegexMessage: dataType.ValidationRegexMessage,
-            LabelOnTop: dataType.LabelOnTop);
+            LabelOnTop: dataType.LabelOnTop,
+            Key: dataType.PropertyKey);
     }
 
     private static IReadOnlyList<PropertyDefinition> ScanInterfaceProperties(Type iface)

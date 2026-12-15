@@ -6,7 +6,7 @@ namespace uCodeFirst.Importer;
 
 /// <param name="USyncFolder">The uSync export: the folder holding <c>ContentTypes/</c> and <c>DataTypes/</c> (or its parent, e.g. <c>uSync/</c> with a <c>v17/</c> inside).</param>
 /// <param name="ModelsFolder">ModelsBuilder's output folder (<c>SourceCodeManual</c>/<c>SourceCodeAuto</c> mode), e.g. <c>umbraco/models</c>.</param>
-/// <param name="OutputFolder">Where to write <c>Models/</c> and <c>DataTypes/</c>.</param>
+/// <param name="OutputFolder">Where to write <c>Models/</c> (templates included), <c>DataTypes/</c> and <c>Dictionary/</c>.</param>
 /// <param name="DataTypesNamespace">Namespace for the generated data types; defaults to the base namespace + ".DataTypes", else the models' namespace + ".DataTypes".</param>
 /// <param name="Overwrite">Allow writing into an output folder that already has files in it.</param>
 /// <param name="DictionaryNamespace">Namespace for the generated dictionary keys class; defaults to the base namespace + ".Dictionary", else the models' namespace (usually already imported in views).</param>
@@ -28,6 +28,7 @@ internal sealed record ImportResult(
     IReadOnlyList<USyncContentType> USyncContentTypes,
     IReadOnlyList<USyncDataType> USyncDataTypes,
     IReadOnlyList<USyncDictionaryItem> USyncDictionaryItems,
+    IReadOnlyList<USyncTemplate> USyncTemplates,
     int DocumentTypes,
     int ElementTypes,
     int Properties,
@@ -44,7 +45,8 @@ internal sealed record ImportResult(
 /// with uCodeFirst attributes added from uSync, sorted into Pages/, Elements/ and Compositions/ folders; the data
 /// types the content types use are generated alongside, keyed by their existing GUIDs. Media/member models (and any
 /// other file with no uSync content type behind it) are copied verbatim. Dictionary items become one
-/// <c>[DictionaryItem]</c> keys class (keys and hierarchy; translations stay in the backoffice).
+/// <c>[DictionaryItem]</c> keys class (keys and hierarchy; translations stay in the backoffice), and templates one
+/// <c>[Template]</c> class next to the models (aliases, masters and keys; view content stays in Views/).
 /// </summary>
 internal static class Importer
 {
@@ -54,6 +56,7 @@ internal static class Importer
         var contentTypes = USyncReader.ReadContentTypes(Path.Combine(uSyncFolder, "ContentTypes"));
         var dataTypes = USyncReader.ReadDataTypes(Path.Combine(uSyncFolder, "DataTypes"));
         var dictionaryItems = USyncReader.ReadDictionaryItems(Path.Combine(uSyncFolder, "Dictionary"));
+        var templates = USyncReader.ReadTemplates(Path.Combine(uSyncFolder, "Templates"));
 
         if (!Directory.Exists(options.ModelsFolder))
             throw new DirectoryNotFoundException($"Models folder not found: {options.ModelsFolder}");
@@ -81,15 +84,24 @@ internal static class Importer
         var generatedDataTypes = new DataTypeGenerator(dataTypesNamespace, modelFiles.FirstOrDefault()?.NewLine ?? "\n")
             .Generate(dataTypes.Where(d => usedDataTypeKeys.Contains(d.Key)));
 
+        var newLine = modelFiles.FirstOrDefault()?.NewLine ?? "\n";
+        var modelTypeNames = modelFiles.SelectMany(f => f.TypeNames).ToHashSet(StringComparer.Ordinal);
+        var templateWarnings = new List<string>();
+        // Lives next to the models, in their namespace, so DefaultTemplate: Templates.X needs no using.
+        var generatedTemplates = new TemplateGenerator(modelsNamespace, modelTypeNames.Contains("Templates") ? "TemplateAliases" : "Templates", newLine)
+            .Generate(templates, templateWarnings);
+
         var context = new ImportContext
         {
             ContentTypesByAlias = contentTypesByAlias,
             DataTypesByKey = generatedDataTypes.ToDictionary(d => d.Source.Key),
             ClassNameByAlias = models.ToDictionary(x => x.Model.Alias, x => x.Model.Name, StringComparer.OrdinalIgnoreCase),
             CompositionFaceByClass = CompositionFaces(models),
-            ModelTypeNames = modelFiles.SelectMany(f => f.TypeNames).ToHashSet(StringComparer.Ordinal),
+            ModelTypeNames = modelTypeNames,
             DataTypesNamespace = dataTypesNamespace,
+            TemplateConstByAlias = generatedTemplates?.ConstByAlias ?? new Dictionary<string, string>(),
         };
+        context.Warnings.AddRange(templateWarnings);
 
         var output = Path.GetFullPath(options.OutputFolder);
         var modelsOutput = Path.Combine(output, "Models");
@@ -140,12 +152,20 @@ internal static class Importer
             written.Add(target);
         }
 
+        if (generatedTemplates is not null)
+        {
+            var target = Path.Combine(Directory.CreateDirectory(modelsOutput).FullName, generatedTemplates.ClassName + ".cs");
+            Write(target, generatedTemplates.Code, bom: false);
+            written.Add(target);
+        }
+
         var importedTypes = models.Select(x => contentTypesByAlias[x.Model.Alias]).DistinctBy(c => c.Key).ToList();
         return new ImportResult(
             OutputFolder: output,
             USyncContentTypes: contentTypes,
             USyncDataTypes: dataTypes,
             USyncDictionaryItems: dictionaryItems,
+            USyncTemplates: templates,
             DocumentTypes: importedTypes.Count(c => !c.IsElement),
             ElementTypes: importedTypes.Count(c => c.IsElement),
             Properties: importedTypes.Sum(c => c.Properties.Count),

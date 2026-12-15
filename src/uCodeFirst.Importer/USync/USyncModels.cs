@@ -71,6 +71,10 @@ internal sealed record USyncDataType(
     string ConfigJson,
     string SourceFile);
 
+/// <summary>A template as exported by uSync v17 into <c>Templates/*.config</c>. View content isn't read: sync never manages it.</summary>
+/// <param name="ParentAlias">The master template's alias; null for a top-level template.</param>
+internal sealed record USyncTemplate(Guid Key, string Alias, string Name, string? ParentAlias, string SourceFile);
+
 /// <summary>A dictionary item as exported by uSync v17 into <c>Dictionary/*.config</c>. Translations aren't read: uCodeFirst owns keys and hierarchy only.</summary>
 /// <param name="ItemKey">The item's key, e.g. <c>"Sort by"</c>.</param>
 /// <param name="ParentItemKey">The parent item's key; null for a root item.</param>

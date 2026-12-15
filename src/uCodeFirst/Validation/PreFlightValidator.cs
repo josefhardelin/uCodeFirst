@@ -41,6 +41,11 @@ internal sealed class PreFlightValidator
             }
         }
 
+        ValidatePropertyKeys(
+            definitions.Select(d => (d.ClrType, d.Properties))
+                .Concat((mediaDefinitions ?? []).Select(d => (d.ClrType, d.Properties))),
+            errors);
+
         var scannedKeys = definitions.Select(d => d.Key).ToHashSet();
 
         // Validate AllowedChildren references
@@ -308,6 +313,26 @@ internal sealed class PreFlightValidator
                 }
 
                 current = currentLang.Fallback;
+            }
+        }
+    }
+
+    // A property type's key is unique across the whole database, not just its content type.
+    private static void ValidatePropertyKeys(IEnumerable<(Type ClrType, IReadOnlyList<PropertyDefinition> Properties)> types, List<string> errors)
+    {
+        var ownerByKey = new Dictionary<Guid, string>();
+        foreach (var (clrType, properties) in types)
+        {
+            foreach (var prop in properties)
+            {
+                if (prop.Key is not { } key)
+                    continue;
+
+                var origin = $"'{clrType.FullName}.{prop.Alias}'";
+                if (ownerByKey.TryGetValue(key, out var existing))
+                    errors.Add($"Duplicate property GUID '{key}': {origin} and {existing}.");
+                else
+                    ownerByKey[key] = origin;
             }
         }
     }

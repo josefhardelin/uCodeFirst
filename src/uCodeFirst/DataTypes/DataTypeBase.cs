@@ -31,6 +31,14 @@ public abstract class DataTypeBase : Attribute
     public string? ValidationRegexMessage { get; set; }
     /// <summary>Whether the backoffice shows the property's label above its editor rather than beside it.</summary>
     public bool LabelOnTop { get; set; }
+    /// <summary>
+    /// Optional stable identifier for the property type. When set, sync creates the property with it as its
+    /// Umbraco key and corrects an existing property's key to match (as uSync does), so keys line up across
+    /// environments. Left unset, Umbraco assigns a key and sync leaves it alone.
+    /// </summary>
+    public string? Guid { get; set; }
+
+    internal System.Guid? PropertyKey => string.IsNullOrEmpty(Guid) ? null : System.Guid.Parse(Guid);
 
     internal DataTypeAttribute GetDescriptor() =>
         GetType().GetCustomAttribute<DataTypeAttribute>()

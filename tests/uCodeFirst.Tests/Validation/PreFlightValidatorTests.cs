@@ -95,6 +95,20 @@ public class PreFlightValidatorTests
         Assert.That(errors, Has.Some.Contains("Duplicate GUID"));
     }
 
+    [Test]
+    public void DuplicatePropertyGuid_AcrossTwoDocumentTypes_ProducesError()
+    {
+        var sharedKey = Guid.NewGuid();
+        var a = Definition(typeof(ValidChildFixture), alias: "articleA", key: Guid.NewGuid(),
+            properties: new[] { Property("headline") with { Key = sharedKey }, Property("teaser") });
+        var b = Definition(typeof(NotADocumentTypeFixture), alias: "articleB", key: Guid.NewGuid(),
+            properties: new[] { Property("title") with { Key = sharedKey } });
+
+        var errors = new PreFlightValidator().Validate(new[] { a, b });
+
+        Assert.That(errors, Has.Some.Contains("Duplicate property GUID"));
+    }
+
     // --- Duplicate property alias within one type ----------------------------------------------
 
     [Test]

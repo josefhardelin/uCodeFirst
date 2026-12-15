@@ -8,7 +8,7 @@ const string usage = """
       dotnet run --project src/uCodeFirst.Importer -- --usync <folder> --models <folder> --out <folder> [options]
 
     Required:
-      --usync <folder>     uSync export holding ContentTypes/ and DataTypes/ (e.g. MySite/uSync/v17)
+      --usync <folder>     uSync export holding ContentTypes/ and DataTypes/, optionally Dictionary/ and Templates/ (e.g. MySite/uSync/v17)
       --models <folder>    ModelsBuilder output (e.g. MySite/umbraco/models)
       --out <folder>       Where to write Models/, DataTypes/ and Dictionary/
 
@@ -73,6 +73,8 @@ catch (Exception ex) when (ex is IOException or InvalidOperationException or Inv
 Console.WriteLine($"Imported {result.DocumentTypes} document types and {result.ElementTypes} element types ({result.Properties} properties) into {Path.GetFullPath(output)}:");
 Console.WriteLine($"  Models/     {result.ModelFilesWritten.Count} model files with attributes added (Pages/, Elements/, Compositions/), {result.OtherModels.Count} without attributes (Media/, Members/, other models)");
 Console.WriteLine($"  DataTypes/  {result.DataTypes.Count} data types — {result.DataTypes.Count(d => d.TypedBase is not null)} on a typed base, {result.DataTypes.Count(d => d.TypedBase is null)} pass-through");
+if (result.USyncTemplates.Count > 0)
+    Console.WriteLine($"  Models/     Templates.cs — {result.USyncTemplates.Count} templates (aliases, masters and keys; views stay in Views/)");
 if (result.USyncDictionaryItems.Count > 0)
     Console.WriteLine($"  Dictionary/ DictionaryKeys.cs — {result.USyncDictionaryItems.Count} dictionary items (keys and hierarchy; translations stay in the backoffice)");
 
@@ -97,9 +99,9 @@ var exitCode = 0;
 if (verify)
 {
     var imported = result.USyncContentTypes.Where(c => !result.ContentTypesWithoutModel.Contains(c.Alias)).ToList();
-    var verification = RoundTripVerifier.Verify(result.OutputFolder, imported, result.USyncDataTypes, result.USyncDictionaryItems);
+    var verification = RoundTripVerifier.Verify(result.OutputFolder, imported, result.USyncDataTypes, result.USyncDictionaryItems, result.USyncTemplates);
     Console.WriteLine();
-    Console.WriteLine($"Verification: compiled the output and scanned {verification.ContentTypes} content types, {verification.Properties} properties, {verification.DataTypes} data types and {verification.DictionaryItems} dictionary items.");
+    Console.WriteLine($"Verification: compiled the output and scanned {verification.ContentTypes} content types, {verification.Properties} properties, {verification.DataTypes} data types, {verification.DictionaryItems} dictionary items and {verification.Templates} templates.");
     if (verification.Findings.Count == 0)
     {
         Console.WriteLine("  They pass pre-flight validation and match uSync.");
@@ -116,7 +118,7 @@ if (verify)
 Console.WriteLine($"""
 
     Next steps:
-      1. Replace the site's ModelsBuilder output with Models/ and add DataTypes/ and Dictionary/ to the project.
+      1. Replace the site's ModelsBuilder output with Models/ (models and Templates.cs) and add DataTypes/ and Dictionary/ to the project.
          The models use nullable annotations (string?), so the site's .csproj needs <Nullable>enable</Nullable>.
          If the models' namespace changed, update the @using in Views/_ViewImports.cshtml (and any other code using it).
       2. Turn ModelsBuilder off (Umbraco:CMS:ModelsBuilder:ModelsMode = "Nothing").

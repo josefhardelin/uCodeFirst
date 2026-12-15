@@ -26,7 +26,8 @@ namespace uCodeFirst.Importer.Verification;
 /// <param name="Properties">How many properties those declare.</param>
 /// <param name="DataTypes">How many distinct data types those use.</param>
 /// <param name="DictionaryItems">How many dictionary items (leaves and parents) the output declares.</param>
-internal sealed record VerificationResult(IReadOnlyList<string> Findings, int ContentTypes, int Properties, int DataTypes, int DictionaryItems = 0);
+/// <param name="Templates">How many templates the output declares.</param>
+internal sealed record VerificationResult(IReadOnlyList<string> Findings, int ContentTypes, int Properties, int DataTypes, int DictionaryItems = 0, int Templates = 0);
 
 internal static class RoundTripVerifier
 {
@@ -37,11 +38,13 @@ internal static class RoundTripVerifier
     /// <param name="contentTypes">The uSync content types the output should declare — every one must be found.</param>
     /// <param name="dataTypes">All uSync data types.</param>
     /// <param name="dictionaryItems">All uSync dictionary items — the output must declare each, under the same parent.</param>
+    /// <param name="templates">All uSync templates — the output must declare each, with the same key and master.</param>
     public static VerificationResult Verify(
         string outputFolder,
         IReadOnlyList<USyncContentType> contentTypes,
         IReadOnlyList<USyncDataType> dataTypes,
-        IReadOnlyList<USyncDictionaryItem>? dictionaryItems = null)
+        IReadOnlyList<USyncDictionaryItem>? dictionaryItems = null,
+        IReadOnlyList<USyncTemplate>? templates = null)
     {
         // Its own context per run, so verifying twice in one process (tests do) doesn't collide on the assembly
         // name. Anything else it needs — uCodeFirst's attribute types above all — still resolves from the default
@@ -49,7 +52,7 @@ internal static class RoundTripVerifier
         var loadContext = new AssemblyLoadContext("uCodeFirst.ImportVerification", isCollectible: true);
         try
         {
-            return Verify(outputFolder, contentTypes, dataTypes, dictionaryItems, loadContext);
+            return Verify(outputFolder, contentTypes, dataTypes, dictionaryItems, templates, loadContext);
         }
         finally
         {
@@ -62,6 +65,7 @@ internal static class RoundTripVerifier
         IReadOnlyList<USyncContentType> contentTypes,
         IReadOnlyList<USyncDataType> dataTypes,
         IReadOnlyList<USyncDictionaryItem>? dictionaryItems,
+        IReadOnlyList<USyncTemplate>? templates,
         AssemblyLoadContext loadContext)
     {
         var findings = new List<string>();
@@ -72,11 +76,13 @@ internal static class RoundTripVerifier
         var scanner = new DocumentTypeScanner();
         var definitions = scanner.Scan([assembly]);
         var dictionaryDefinitions = scanner.ScanDictionaryItems([assembly]);
+        var templateDefinitions = scanner.ScanTemplates([assembly]);
         var scannedKeys = definitions.Select(d => d.Key).ToHashSet();
         foreach (var missing in contentTypes.Where(c => !scannedKeys.Contains(c.Key)))
             findings.Add($"{missing.Alias}: no [DocumentType]/[ElementType] with key {missing.Key} was found in the output.");
-        findings.AddRange(new PreFlightValidator().Validate(definitions, dictionaryDefinitions: dictionaryDefinitions).Select(e => $"pre-flight: {e}"));
+        findings.AddRange(new PreFlightValidator().Validate(definitions, dictionaryDefinitions: dictionaryDefinitions, templateDefinitions: templateDefinitions).Select(e => $"pre-flight: {e}"));
         var declaredDictionaryItems = CompareDictionary(dictionaryDefinitions, dictionaryItems ?? [], findings);
+        CompareTemplates(templateDefinitions, templates ?? [], findings);
 
         var uSyncByKey = contentTypes.ToDictionary(c => c.Key);
         var keyByClrType = definitions.ToDictionary(d => d.ClrType, d => d.Key);
@@ -98,7 +104,36 @@ internal static class RoundTripVerifier
             definitions.Count,
             definitions.Sum(d => d.Properties.Count),
             definitions.SelectMany(d => d.Properties).Select(p => p.DataType.GetDescriptor().Key).Distinct().Count(),
-            declaredDictionaryItems);
+            declaredDictionaryItems,
+            templateDefinitions.Count);
+    }
+
+    // Sync creates a missing template keyed by its declared GUID, with the declared master wired into its Layout
+    // line, so the output has to declare every uSync template with the same key and master.
+    private static void CompareTemplates(IReadOnlyList<TemplateDefinition> declared, IReadOnlyList<USyncTemplate> expected, List<string> findings)
+    {
+        var byAlias = declared.GroupBy(d => d.Alias, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var masterAlias = declared.ToDictionary(d => d.Member, d => d.Alias);
+
+        foreach (var template in expected)
+        {
+            if (!byAlias.TryGetValue(template.Alias, out var code))
+            {
+                findings.Add($"template: '{template.Alias}' isn't declared in code.");
+                continue;
+            }
+
+            if (code.Key != template.Key)
+                findings.Add($"template: '{template.Alias}' has key {code.Key} in code, {template.Key} in uSync.");
+
+            var master = code.Master is not null ? masterAlias.GetValueOrDefault(code.Master) : null;
+            if (!string.Equals(master, template.ParentAlias, StringComparison.OrdinalIgnoreCase))
+                findings.Add($"template: '{template.Alias}' has master '{master ?? "(none)"}' in code, '{template.ParentAlias ?? "(none)"}' in uSync.");
+        }
+
+        var expectedAliases = expected.Select(t => t.Alias).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var extra in byAlias.Keys.Where(a => !expectedAliases.Contains(a)))
+            findings.Add($"template: '{extra}' is declared in code but isn't in uSync.");
     }
 
     // Sync creates a missing item under the parent its declaration implies, keyed by its declared GUID, and leaves
@@ -262,6 +297,8 @@ internal static class RoundTripVerifier
             Check("sort order", actual.SortOrder, expected.SortOrder);
             Check("varies by culture", actual.VariesByCulture, expected.VariesByCulture);
             Check("data type", actual.DataType.GetDescriptor().Key, expected.DataTypeKey);
+            if (expected.Key != Guid.Empty)
+                Check("key", actual.Key, (Guid?)expected.Key);
 
             var target = contentType.Container(expected.ContainerAlias);
             var resolved = layout.ContainerFor(actual);

@@ -37,7 +37,8 @@ internal sealed record PropertyDefinition(
     string? MandatoryMessage = null,
     string? ValidationRegex = null,
     string? ValidationRegexMessage = null,
-    bool LabelOnTop = false);
+    bool LabelOnTop = false,
+    Guid? Key = null);
 
 // One [PropertyGroup] declaration on a type — overrides for the tab/group (Name, Tab) its properties use.
 // Null members mean "not specified": SyncEngine falls back to the defaults described on PropertyGroupAttribute.

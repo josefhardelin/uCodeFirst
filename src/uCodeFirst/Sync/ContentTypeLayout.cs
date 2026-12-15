@@ -211,6 +211,8 @@ internal sealed class ContentTypeLayout
             Compare(changes, prefix, "sort order", existingProperty.SortOrder, property.SortOrder);
             Compare(changes, prefix, "variations", existingProperty.Variations, PropertyVariations(property));
             Compare(changes, prefix, "data type", existingProperty.DataTypeKey, property.DataType.GetDescriptor().Key);
+            if (property.Key is { } key)
+                Compare(changes, prefix, "key", existingProperty.Key, key);
 
             var currentContainer = ContainerOf(existing, existingProperty.Alias)?.Alias;
             var targetContainer = ContainerFor(property)?.Alias;
@@ -272,6 +274,8 @@ internal sealed class ContentTypeLayout
             if (existingProperty is null)
             {
                 var propertyType = new PropertyType(shortStringHelper, dataType, property.Alias);
+                if (property.Key is { } key)
+                    propertyType.Key = key;
                 ApplyPropertyFields(propertyType, property);
                 // The constructor only copies the data type's id/key when it HasIdentity; set them explicitly.
                 SetDataType(propertyType, dataType);
@@ -284,6 +288,9 @@ internal sealed class ContentTypeLayout
 
             // Updated in place to keep the property type's id — and with it, all content stored against it.
             ApplyPropertyFields(existingProperty, property);
+            // Umbraco persists a changed key on update (the property's id, and its content, stay the same).
+            if (property.Key is { } declaredKey && existingProperty.Key != declaredKey)
+                existingProperty.Key = declaredKey;
             if (existingProperty.DataTypeKey != dataType.Key)
                 SetDataType(existingProperty, dataType);
 
