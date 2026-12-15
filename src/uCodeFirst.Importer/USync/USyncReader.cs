@@ -9,6 +9,19 @@ namespace uCodeFirst.Importer.USync;
 /// </summary>
 internal static class USyncReader
 {
+    /// <summary>The folder holding <c>ContentTypes/</c>: <paramref name="folder"/> itself or its <c>v17/</c>; null when neither does.</summary>
+    public static string? FindExportFolder(string folder) =>
+        new[] { folder, Path.Combine(folder, "v17") }.FirstOrDefault(f => Directory.Exists(Path.Combine(f, "ContentTypes")));
+
+    public static ImportSource ReadExport(string folder) => new(
+        ContentTypes: ReadContentTypes(Path.Combine(folder, "ContentTypes")),
+        DataTypes: ReadDataTypes(Path.Combine(folder, "DataTypes")),
+        DictionaryItems: ReadDictionaryItems(Path.Combine(folder, "Dictionary")),
+        Templates: ReadTemplates(Path.Combine(folder, "Templates")),
+        MediaTypeAliases: ReadAliases(Path.Combine(folder, "MediaTypes"), "MediaType"),
+        MemberTypeAliases: ReadAliases(Path.Combine(folder, "MemberTypes"), "MemberType"),
+        Warnings: []);
+
     public static IReadOnlyList<USyncContentType> ReadContentTypes(string folder) =>
         Load(folder, "ContentType").Select(x => ParseContentType(x.Root, x.File)).ToList();
 

@@ -356,15 +356,22 @@ the plan yet.
 
 The same plan is available in the backoffice under **Settings → uCodeFirst**, computed live on demand.
 
-## Adopting an existing site (uSync + ModelsBuilder)
+## Adopting an existing site (uSync or Umbraco Deploy + ModelsBuilder)
 
-`src/uCodeFirst.Importer` converts a site whose schema lives in uSync and whose models come from ModelsBuilder
-(`SourceCodeManual`/`SourceCodeAuto`). It's a re-runnable console tool, run from source:
+`src/uCodeFirst.Importer` converts a site whose schema lives in uSync or Umbraco Deploy and whose models come from
+ModelsBuilder (`SourceCodeManual`/`SourceCodeAuto`). It's a re-runnable console tool, run from source:
 
 ```bash
 dotnet run --project src/uCodeFirst.Importer -- \
-  --usync ../MySite/uSync/v17 --models ../MySite/umbraco/models --out ./import --verify
+  --source ../MySite/uSync/v17 --models ../MySite/umbraco/models --out ./import --verify
 ```
+
+`--source` is detected by what it holds: a uSync export (`ContentTypes/` in it or in `v17/`), or an Umbraco Deploy
+export (`*.uda` files in it, `Revision/`, `Deploy/Revision/` or `umbraco/Deploy/Revision/` — so the site folder
+works too). `--usync` is kept as another name for it. Deploy references other items by UDI and keeps folders as
+separate container artifacts; the importer resolves both, so the output is the same as from the equivalent uSync
+export. An export from an older Deploy version (e.g. 13) is read as it is, with a warning: its data types keep their
+old editors and configuration, and list views (`IsContainer`) aren't carried over. Below, "uSync" stands for either.
 
 | Output | What it is |
 |---|---|

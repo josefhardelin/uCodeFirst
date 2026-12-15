@@ -121,7 +121,7 @@ internal sealed class DataTypeGenerator
     {
         var nl = _newLine;
         var code = new StringBuilder();
-        code.Append("// Imported by uCodeFirst.Importer from uSync: ").Append(Path.GetFileName(dataType.SourceFile)).Append(nl);
+        code.Append("// Imported by uCodeFirst.Importer from ").Append(Path.GetFileName(dataType.SourceFile)).Append(nl);
         code.Append("// This file is now the data type's source of truth. Re-running the importer overwrites it.").Append(nl);
         code.Append("#nullable enable").Append(nl);
         code.Append("using uCodeFirst.Attributes;").Append(nl).Append(nl);

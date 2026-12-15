@@ -2,13 +2,16 @@ using uCodeFirst.Importer;
 using uCodeFirst.Importer.Verification;
 
 const string usage = """
-    uCodeFirst.Importer — convert a uSync + ModelsBuilder site to uCodeFirst models.
+    uCodeFirst.Importer — convert a uSync (or Umbraco Deploy) + ModelsBuilder site to uCodeFirst models.
 
     Usage:
-      dotnet run --project src/uCodeFirst.Importer -- --usync <folder> --models <folder> --out <folder> [options]
+      dotnet run --project src/uCodeFirst.Importer -- --source <folder> --models <folder> --out <folder> [options]
 
     Required:
-      --usync <folder>     uSync export holding ContentTypes/ and DataTypes/, optionally Dictionary/ and Templates/ (e.g. MySite/uSync/v17)
+      --source <folder>    The schema export, detected by what it holds:
+                             uSync: ContentTypes/ and DataTypes/, optionally Dictionary/ and Templates/ (e.g. MySite/uSync/v17)
+                             Umbraco Deploy: *.uda files (e.g. MySite/umbraco/Deploy)
+                           --usync <folder> still works as another name for it
       --models <folder>    ModelsBuilder output (e.g. MySite/umbraco/models)
       --out <folder>       Where to write Models/, DataTypes/ and Dictionary/
 
@@ -22,10 +25,10 @@ const string usage = """
                                    (default: <ns>.Dictionary, or <models namespace> without --namespace)
       --overwrite                  Write into a non-empty --out folder (files are overwritten, never deleted)
       --verify                     Afterwards, compile the output, run uCodeFirst's scanner and pre-flight validation
-                                   on it, and compare the result with uSync (exit code 3 if anything differs)
+                                   on it, and compare the result with the export (exit code 3 if anything differs)
     """;
 
-string? uSync = null, models = null, output = null, dataTypesNamespace = null, dictionaryNamespace = null, baseNamespace = null, modelsNamespace = null;
+string? source = null, models = null, output = null, dataTypesNamespace = null, dictionaryNamespace = null, baseNamespace = null, modelsNamespace = null;
 var overwrite = false;
 var verify = false;
 
@@ -35,7 +38,7 @@ for (var i = 0; i < args.Length; i++)
 
     switch (args[i])
     {
-        case "--usync": uSync = Next(); break;
+        case "--source" or "--usync": source = Next(); break;
         case "--models": models = Next(); break;
         case "--out": output = Next(); break;
         case "--namespace": baseNamespace = Next(); break;
@@ -53,7 +56,7 @@ for (var i = 0; i < args.Length; i++)
     }
 }
 
-if (uSync is null || models is null || output is null)
+if (source is null || models is null || output is null)
 {
     Console.Error.WriteLine(usage);
     return 2;
@@ -62,7 +65,7 @@ if (uSync is null || models is null || output is null)
 ImportResult result;
 try
 {
-    result = Importer.Run(new ImportOptions(uSync, models, output, dataTypesNamespace, overwrite, dictionaryNamespace, baseNamespace, modelsNamespace));
+    result = Importer.Run(new ImportOptions(source, models, output, dataTypesNamespace, overwrite, dictionaryNamespace, baseNamespace, modelsNamespace));
 }
 catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException)
 {
@@ -79,7 +82,7 @@ if (result.USyncDictionaryItems.Count > 0)
     Console.WriteLine($"  Dictionary/ DictionaryKeys.cs — {result.USyncDictionaryItems.Count} dictionary items (keys and hierarchy; translations stay in the backoffice)");
 
 if (result.ContentTypesWithoutModel.Count > 0)
-    Console.WriteLine($"{Environment.NewLine}uSync content types with no ModelsBuilder model (not imported): {string.Join(", ", result.ContentTypesWithoutModel)}");
+    Console.WriteLine($"{Environment.NewLine}Content types with no ModelsBuilder model (not imported): {string.Join(", ", result.ContentTypesWithoutModel)}");
 
 if (result.StaleFiles.Count > 0)
 {
@@ -90,7 +93,7 @@ if (result.StaleFiles.Count > 0)
 
 if (result.Warnings.Count > 0)
 {
-    Console.WriteLine($"{Environment.NewLine}{result.Warnings.Count} warning(s) — places where sync would not reproduce uSync exactly:");
+    Console.WriteLine($"{Environment.NewLine}{result.Warnings.Count} warning(s) — places where sync would not reproduce the export exactly:");
     foreach (var warning in result.Warnings)
         Console.WriteLine($"  - {warning}");
 }
@@ -104,11 +107,11 @@ if (verify)
     Console.WriteLine($"Verification: compiled the output and scanned {verification.ContentTypes} content types, {verification.Properties} properties, {verification.DataTypes} data types, {verification.DictionaryItems} dictionary items and {verification.Templates} templates.");
     if (verification.Findings.Count == 0)
     {
-        Console.WriteLine("  They pass pre-flight validation and match uSync.");
+        Console.WriteLine("  They pass pre-flight validation and match the export.");
     }
     else
     {
-        Console.WriteLine($"  {verification.Findings.Count} difference(s) from uSync:");
+        Console.WriteLine($"  {verification.Findings.Count} difference(s) from the export:");
         foreach (var finding in verification.Findings)
             Console.WriteLine($"  - {finding}");
         exitCode = 3;

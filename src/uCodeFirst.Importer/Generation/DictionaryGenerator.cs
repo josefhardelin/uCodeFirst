@@ -51,7 +51,7 @@ internal sealed class DictionaryGenerator(string @namespace, string className = 
 
         var nl = newLine;
         var code = new StringBuilder();
-        code.Append("// Imported by uCodeFirst.Importer from uSync's Dictionary folder. Declares dictionary keys and their hierarchy;").Append(nl);
+        code.Append("// Imported by uCodeFirst.Importer from the site's dictionary items. Declares dictionary keys and their hierarchy;").Append(nl);
         code.Append("// translations stay in the backoffice (sync never touches them). Re-running the importer overwrites this file.").Append(nl);
         code.Append("using uCodeFirst.Attributes;").Append(nl).Append(nl);
         code.Append("namespace ").Append(@namespace).Append(';').Append(nl).Append(nl);

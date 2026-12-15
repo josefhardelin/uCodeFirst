@@ -34,7 +34,7 @@ internal sealed class TemplateGenerator(string @namespace, string className = "T
 
         var nl = newLine;
         var code = new StringBuilder();
-        code.Append("// Imported by uCodeFirst.Importer from uSync's Templates folder. Declares which templates exist, their master").Append(nl);
+        code.Append("// Imported by uCodeFirst.Importer from the site's templates. Declares which templates exist, their master").Append(nl);
         code.Append("// and key; view content stays in Views/ (sync never touches it). Re-running the importer overwrites this file.").Append(nl);
         code.Append("using uCodeFirst.Attributes;").Append(nl).Append(nl);
         code.Append("namespace ").Append(@namespace).Append(';').Append(nl).Append(nl);

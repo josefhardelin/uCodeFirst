@@ -4,7 +4,8 @@ using uCodeFirst.Importer.USync;
 
 namespace uCodeFirst.Importer;
 
-/// <param name="USyncFolder">The uSync export: the folder holding <c>ContentTypes/</c> and <c>DataTypes/</c> (or its parent, e.g. <c>uSync/</c> with a <c>v17/</c> inside).</param>
+/// <param name="SourceFolder">The uSync export (the folder holding <c>ContentTypes/</c> and <c>DataTypes/</c>, or its parent, e.g. <c>uSync/</c> with a <c>v17/</c> inside)
+/// or the Umbraco Deploy export (<c>umbraco/Deploy</c> or its <c>Revision/</c>); see <see cref="ImportSource.Read"/>.</param>
 /// <param name="ModelsFolder">ModelsBuilder's output folder (<c>SourceCodeManual</c>/<c>SourceCodeAuto</c> mode), e.g. <c>umbraco/models</c>.</param>
 /// <param name="OutputFolder">Where to write <c>Models/</c> (templates included), <c>DataTypes/</c> and <c>Dictionary/</c>.</param>
 /// <param name="DataTypesNamespace">Namespace for the generated data types; defaults to the base namespace + ".DataTypes", else the models' namespace + ".DataTypes".</param>
@@ -14,7 +15,7 @@ namespace uCodeFirst.Importer;
 /// and dictionary keys in <c>.Dictionary</c> under it, unless their own namespace is given.</param>
 /// <param name="ModelsNamespace">Namespace to move the models to; defaults to <c>BaseNamespace.Models</c>, else ModelsBuilder's.</param>
 internal sealed record ImportOptions(
-    string USyncFolder,
+    string SourceFolder,
     string ModelsFolder,
     string OutputFolder,
     string? DataTypesNamespace = null,
@@ -40,7 +41,7 @@ internal sealed record ImportResult(
     IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// Converts a uSync + ModelsBuilder site to uCodeFirst models. The ModelsBuilder files are kept as they are —
+/// Converts a uSync (or Umbraco Deploy) + ModelsBuilder site to uCodeFirst models. The ModelsBuilder files are kept as they are —
 /// same class names and getters (and namespace, unless one is given), minus ModelsBuilder's tooling noise (<see cref="ModelsBuilderCleanup"/>) —
 /// with uCodeFirst attributes added from uSync, sorted into Pages/, Elements/ and Compositions/ folders; the data
 /// types the content types use are generated alongside, keyed by their existing GUIDs. Media/member models (and any
@@ -52,11 +53,8 @@ internal static class Importer
 {
     public static ImportResult Run(ImportOptions options)
     {
-        var uSyncFolder = ResolveUSyncFolder(options.USyncFolder);
-        var contentTypes = USyncReader.ReadContentTypes(Path.Combine(uSyncFolder, "ContentTypes"));
-        var dataTypes = USyncReader.ReadDataTypes(Path.Combine(uSyncFolder, "DataTypes"));
-        var dictionaryItems = USyncReader.ReadDictionaryItems(Path.Combine(uSyncFolder, "Dictionary"));
-        var templates = USyncReader.ReadTemplates(Path.Combine(uSyncFolder, "Templates"));
+        var source = ImportSource.Read(options.SourceFolder);
+        var (contentTypes, dataTypes, dictionaryItems, templates) = (source.ContentTypes, source.DataTypes, source.DictionaryItems, source.Templates);
 
         if (!Directory.Exists(options.ModelsFolder))
             throw new DirectoryNotFoundException($"Models folder not found: {options.ModelsFolder}");
@@ -101,6 +99,7 @@ internal static class Importer
             DataTypesNamespace = dataTypesNamespace,
             TemplateConstByAlias = generatedTemplates?.ConstByAlias ?? new Dictionary<string, string>(),
         };
+        context.Warnings.AddRange(source.Warnings);
         context.Warnings.AddRange(templateWarnings);
 
         var output = Path.GetFullPath(options.OutputFolder);
@@ -114,8 +113,7 @@ internal static class Importer
 
         Directory.CreateDirectory(dataTypesOutput);
         var composedAliases = contentTypes.SelectMany(c => c.Compositions).Select(c => c.Alias).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var mediaTypeAliases = USyncReader.ReadAliases(Path.Combine(uSyncFolder, "MediaTypes"), "MediaType");
-        var memberTypeAliases = USyncReader.ReadAliases(Path.Combine(uSyncFolder, "MemberTypes"), "MemberType");
+        var (mediaTypeAliases, memberTypeAliases) = (source.MediaTypeAliases, source.MemberTypeAliases);
         var written = new HashSet<string>();
 
         var rewriter = new ModelFileRewriter(context);
@@ -205,18 +203,6 @@ internal static class Importer
         }
 
         return faces;
-    }
-
-    private static string ResolveUSyncFolder(string folder)
-    {
-        if (Directory.Exists(Path.Combine(folder, "ContentTypes")))
-            return folder;
-
-        var versioned = Path.Combine(folder, "v17");
-        if (Directory.Exists(Path.Combine(versioned, "ContentTypes")))
-            return versioned;
-
-        throw new DirectoryNotFoundException($"No ContentTypes folder under '{folder}' (or '{versioned}'). Point --usync at the uSync export, e.g. uSync/v17.");
     }
 
     private static void Write(string path, string text, bool bom) =>

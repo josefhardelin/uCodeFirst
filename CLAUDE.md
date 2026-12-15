@@ -29,7 +29,7 @@ Target framework is `net10.0` across all projects (set in `Directory.Build.props
 ## Architecture
 
 This is a library (`src/uCodeFirst`) that syncs C# class definitions into an Umbraco 17+ database on startup. `src/uCodeFirst.Importer` is a
-console tool (not packed) that converts an existing uSync + ModelsBuilder site into attributed models, data types
+console tool (not packed) that converts an existing uSync (or Umbraco Deploy `.uda`) + ModelsBuilder site into attributed models, data types
 and dictionary keys; it reuses the library's internals (`ContentTypeLayout`, scanner, validator) via
 `InternalsVisibleTo`, and its `--verify` compiles the output and compares it with uSync. The test project lives in `tests/uCodeFirst.Tests` (NUnit). A sample Umbraco site sits in `samples/Basicv17`.
 
