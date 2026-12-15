@@ -13,6 +13,10 @@ internal sealed class CodeFirstOptions
     public bool DryRunOnStartup { get; set; } = true;
 
     public CodeFirstStrategy Strategy { get; set; } = CodeFirstStrategy.NonDestructive;
+
+    // Logs a per-operation timing breakdown (every database call, diff and pass, plus the slowest individual
+    // operations) after the startup sync or dry run. For profiling startup — off by default.
+    public bool DetailedTimings { get; set; }
 }
 
 internal enum CodeFirstStrategy

@@ -62,7 +62,7 @@ internal sealed class TemplateSyncEngine
             await EnsureTemplateAsync(master, byMember, visited, ct);
         }
 
-        var existing = await _templateService.GetAsync(def.Alias);
+        var existing = await SyncProfiler.MeasureAsync("template.db get", def.Alias, () => _templateService.GetAsync(def.Alias));
         if (existing is not null)
         {
             await UpdateMasterIfChangedAsync(existing, masterDef, ct);
@@ -73,7 +73,7 @@ internal sealed class TemplateSyncEngine
             ? $"@{{\n\tLayout = \"{masterDef.Alias}.cshtml\";\n}}"
             : null;
 
-        var result = await _templateService.CreateAsync(def.Alias, def.Alias, content, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("template.db create", def.Alias, () => _templateService.CreateAsync(def.Alias, def.Alias, content, Constants.Security.SuperUserKey));
 
         if (!result.Success)
         {
@@ -125,7 +125,7 @@ internal sealed class TemplateSyncEngine
         }
 
         existing.Content = newContent;
-        var result = await _templateService.UpdateAsync(existing, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("template.db update", existing.Alias, () => _templateService.UpdateAsync(existing, Constants.Security.SuperUserKey));
 
         if (!result.Success)
         {

@@ -46,14 +46,14 @@ internal sealed class DataTypeSyncEngine
 
         foreach (var recipe in RecipesByKey(properties).Values)
         {
-            var existing = await _dataTypeService.GetAsync(recipe.Key);
+            var existing = await SyncProfiler.MeasureAsync("dataType.db get", recipe.Name, () => _dataTypeService.GetAsync(recipe.Key));
             if (existing is null)
             {
                 plan.ToCreate.Add(new PlanItem(recipe.Name, recipe.Key));
                 continue;
             }
 
-            var changes = Diff(existing, recipe);
+            var changes = SyncProfiler.Measure("dataType.diff", recipe.Name, () => Diff(existing, recipe));
             if (changes.Count > 0)
                 plan.ToUpdate.Add(new PlanItem(recipe.Name, recipe.Key, changes));
         }
@@ -69,7 +69,7 @@ internal sealed class DataTypeSyncEngine
 
         foreach (var recipe in RecipesByKey(properties).Values)
         {
-            var existing = await _dataTypeService.GetAsync(recipe.Key);
+            var existing = await SyncProfiler.MeasureAsync("dataType.db get", recipe.Name, () => _dataTypeService.GetAsync(recipe.Key));
             if (existing is not null)
             {
                 dataTypeByKey[recipe.Key] = existing;
@@ -95,7 +95,7 @@ internal sealed class DataTypeSyncEngine
 
             dataType.DatabaseType = recipe.DatabaseType ?? DeriveStorageType(editor, dataType.ConfigurationData, recipe);
 
-            var result = await _dataTypeService.CreateAsync(dataType, Constants.Security.SuperUserKey);
+            var result = await SyncProfiler.MeasureAsync("dataType.db create", recipe.Name, () => _dataTypeService.CreateAsync(dataType, Constants.Security.SuperUserKey));
             if (result.Success)
             {
                 dataTypeByKey[recipe.Key] = result.Result;
@@ -112,6 +112,7 @@ internal sealed class DataTypeSyncEngine
 
     private Dictionary<Guid, EditorRecipe> RecipesByKey(IEnumerable<PropertyDefinition> properties)
     {
+        using var _ = SyncProfiler.Measure("dataType.build recipes");
         var recipeByKey = new Dictionary<Guid, EditorRecipe>();
         foreach (var prop in properties)
         {
@@ -181,7 +182,7 @@ internal sealed class DataTypeSyncEngine
                 recipe.Name, recipe.Key, existing.EditorAlias, recipe.EditorAlias);
         }
 
-        var changes = Diff(existing, recipe, includeEditor: false);
+        var changes = SyncProfiler.Measure("dataType.diff", recipe.Name, () => Diff(existing, recipe, includeEditor: false));
         if (changes.Count == 0)
         {
             _logger.LogDebug("Code-first data type '{Name}' already exists and is unchanged.", recipe.Name);
@@ -192,7 +193,7 @@ internal sealed class DataTypeSyncEngine
         existing.EditorUiAlias = recipe.EditorUiAlias;
         existing.ConfigurationData = recipe.ConfigData;
 
-        var result = await _dataTypeService.UpdateAsync(existing, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("dataType.db update", recipe.Name, () => _dataTypeService.UpdateAsync(existing, Constants.Security.SuperUserKey));
         if (!result.Success)
         {
             _logger.LogError("Failed to update data type '{Name}' ({Key}): {Status}.", recipe.Name, recipe.Key, result.Status);

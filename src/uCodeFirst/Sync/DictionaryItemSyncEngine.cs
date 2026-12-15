@@ -112,14 +112,14 @@ internal sealed class DictionaryItemSyncEngine
 
         foreach (var node in nodes)
         {
-            var existing = await _dictionaryItemService.GetAsync(node.Key);
+            var existing = await SyncProfiler.MeasureAsync("dictionary.db get by key", node.ItemKey, () => _dictionaryItemService.GetAsync(node.Key));
             var renameFrom = existing is not null && !string.Equals(existing.ItemKey, node.ItemKey, StringComparison.Ordinal)
                 ? existing.ItemKey
                 : null;
 
             if (existing is null)
             {
-                var byItemKey = await _dictionaryItemService.GetAsync(node.ItemKey);
+                var byItemKey = await SyncProfiler.MeasureAsync("dictionary.db get by item key", node.ItemKey, () => _dictionaryItemService.GetAsync(node.ItemKey));
                 if (byItemKey is not null && !declaredKeys.Contains(byItemKey.Key))
                     existing = byItemKey;
             }
@@ -143,7 +143,7 @@ internal sealed class DictionaryItemSyncEngine
     private async Task CreateAsync(DictionaryNode node, Guid? parentKey)
     {
         var item = new DictionaryItem(parentKey, node.ItemKey) { Key = node.Key };
-        var result = await _dictionaryItemService.CreateAsync(item, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("dictionary.db create", node.ItemKey, () => _dictionaryItemService.CreateAsync(item, Constants.Security.SuperUserKey));
 
         if (result.Success)
             _logger.LogInformation("Created dictionary item '{ItemKey}'.", node.ItemKey);
@@ -154,7 +154,7 @@ internal sealed class DictionaryItemSyncEngine
     private async Task RenameAsync(IDictionaryItem item, string oldItemKey, string itemKey)
     {
         item.ItemKey = itemKey;
-        var result = await _dictionaryItemService.UpdateAsync(item, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("dictionary.db update", itemKey, () => _dictionaryItemService.UpdateAsync(item, Constants.Security.SuperUserKey));
 
         if (result.Success)
             _logger.LogInformation("Renamed dictionary item '{OldItemKey}' → '{ItemKey}'.", oldItemKey, itemKey);
@@ -165,7 +165,7 @@ internal sealed class DictionaryItemSyncEngine
     private async Task MoveAsync(IDictionaryItem item, DictionaryNode node, Guid? parentKey)
     {
         var parent = node.ParentItemKey ?? "(root)";
-        var result = await _dictionaryItemService.MoveAsync(item, parentKey, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("dictionary.db move", node.ItemKey, () => _dictionaryItemService.MoveAsync(item, parentKey, Constants.Security.SuperUserKey));
 
         if (result.Success)
             _logger.LogInformation("Moved dictionary item '{ItemKey}' to '{Parent}'.", node.ItemKey, parent);

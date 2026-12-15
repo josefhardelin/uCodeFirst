@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using uCodeFirst.Configuration;
 using uCodeFirst.Sync;
 using Microsoft.Extensions.Logging;
@@ -43,6 +44,8 @@ internal sealed class CodeFirstStartupHandler : INotificationAsyncHandler<Umbrac
             return;
         }
 
+        var stopwatch = Stopwatch.StartNew();
+        using var profile = options.DetailedTimings ? SyncProfiler.Start() : null;
         try
         {
             var assemblies = AppDomain.CurrentDomain.GetAssemblies();
@@ -50,18 +53,25 @@ internal sealed class CodeFirstStartupHandler : INotificationAsyncHandler<Umbrac
                 await _syncService.SyncAsync(assemblies, options.Strategy, cancellationToken);
             else
                 await _syncService.PlanAsync(assemblies, options.Strategy, cancellationToken);
+
+            _logger.LogInformation("Code-first startup finished in {ElapsedMs} ms (Enabled={Enabled}).", stopwatch.ElapsedMilliseconds, options.Enabled);
         }
         catch (Exception ex)
         {
             if (options.Enabled)
             {
-                _logger.LogError(ex, "Code-first startup sync failed.");
+                _logger.LogError(ex, "Code-first startup sync failed after {ElapsedMs} ms.", stopwatch.ElapsedMilliseconds);
                 throw;
             }
 
             // uCodeFirst:Enabled=false is a permanent, safe dry-run preview — it must never block startup,
             // even on pre-flight validation failures on a legacy codebase being onboarded.
             _logger.LogWarning(ex, "Code-first dry-run preview failed — startup continues since uCodeFirst is not Enabled.");
+        }
+        finally
+        {
+            if (profile is not null)
+                _logger.LogInformation("{Report}", profile.Report());
         }
     }
 }

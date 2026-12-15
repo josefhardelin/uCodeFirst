@@ -38,7 +38,8 @@ internal sealed class MediaTypeSyncEngine
         // Pass 1: create/update all media types
         foreach (var def in definitions)
         {
-            var existing = await _mediaTypeService.GetAsync(def.Key);
+            using var _ = SyncProfiler.Measure("mediaType.pass1 per type", def.Alias);
+            var existing = await SyncProfiler.MeasureAsync("mediaType.db get", def.Alias, () => _mediaTypeService.GetAsync(def.Key));
             if (existing is null)
             {
                 await CreateAsync(def, dataTypeByKey, folders);
@@ -47,15 +48,16 @@ internal sealed class MediaTypeSyncEngine
 
             await EnsureParentUnchangedAsync(existing, def);
 
-            var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
-            var changes = DiffCore(existing, def, layout, folders, strategy, plan: null);
+            var layout = SyncProfiler.Measure("mediaType.layout resolve", def.Alias, () => ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing));
+            var changes = SyncProfiler.Measure("mediaType.diff core", def.Alias, () => DiffCore(existing, def, layout, folders, strategy, plan: null));
             if (changes.Count == 0)
             {
                 _logger.LogDebug("Media type '{Alias}' is unchanged.", def.Alias);
                 continue;
             }
 
-            ApplyCore(existing, def, layout, dataTypeByKey, folders, strategy);
+            using (SyncProfiler.Measure("mediaType.apply core", def.Alias))
+                ApplyCore(existing, def, layout, dataTypeByKey, folders, strategy);
             await SaveAsync(existing, def, changes);
         }
 
@@ -65,7 +67,7 @@ internal sealed class MediaTypeSyncEngine
             if (def.AllowedChildTypes.Count == 0)
                 continue;
 
-            var mediaType = await _mediaTypeService.GetAsync(def.Key);
+            var mediaType = await SyncProfiler.MeasureAsync("mediaType.db get", def.Alias, () => _mediaTypeService.GetAsync(def.Key));
             if (mediaType is null)
                 continue;
 
@@ -83,7 +85,7 @@ internal sealed class MediaTypeSyncEngine
             if (def.CompositionKeys.Count == 0)
                 continue;
 
-            var mediaType = await _mediaTypeService.GetAsync(def.Key);
+            var mediaType = await SyncProfiler.MeasureAsync("mediaType.db get", def.Alias, () => _mediaTypeService.GetAsync(def.Key));
             if (mediaType is null)
                 continue;
 
@@ -93,7 +95,7 @@ internal sealed class MediaTypeSyncEngine
 
             foreach (var compositionKey in def.CompositionKeys)
             {
-                var composition = await _mediaTypeService.GetAsync(compositionKey);
+                var composition = await SyncProfiler.MeasureAsync("mediaType.db get", compositionKey.ToString(), () => _mediaTypeService.GetAsync(compositionKey));
                 if (composition is null)
                     _logger.LogWarning("Composition media type '{Key}' not found — skipping for '{Alias}'.", compositionKey, def.Alias);
                 else
@@ -117,15 +119,17 @@ internal sealed class MediaTypeSyncEngine
 
         foreach (var def in definitions)
         {
-            var existing = await _mediaTypeService.GetAsync(def.Key);
+            using var _ = SyncProfiler.Measure("mediaType.plan per type", def.Alias);
+
+            var existing = await SyncProfiler.MeasureAsync("mediaType.db get", def.Alias, () => _mediaTypeService.GetAsync(def.Key));
             if (existing is null)
             {
                 plan.ToCreate.Add(new PlanItem(def.Alias, def.Key));
                 continue;
             }
 
-            var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
-            var changes = DiffCore(existing, def, layout, folders, strategy, plan);
+            var layout = SyncProfiler.Measure("mediaType.layout resolve", def.Alias, () => ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing));
+            var changes = SyncProfiler.Measure("mediaType.diff core", def.Alias, () => DiffCore(existing, def, layout, folders, strategy, plan));
             changes.AddRange(DiffAllowedChildren(existing, def, aliasByKey));
             changes.AddRange(DiffCompositions(existing, def));
 
@@ -212,7 +216,7 @@ internal sealed class MediaTypeSyncEngine
 
         if (def.ParentKey is { } parentKey)
         {
-            var parentType = await _mediaTypeService.GetAsync(parentKey);
+            var parentType = await SyncProfiler.MeasureAsync("mediaType.db get", parentKey.ToString(), () => _mediaTypeService.GetAsync(parentKey));
             if (parentType is null)
             {
                 _logger.LogError("Parent media type '{ParentKey}' for '{Alias}' not found — is Umbraco fully installed? Skipping.", parentKey, def.Alias);
@@ -238,7 +242,7 @@ internal sealed class MediaTypeSyncEngine
         layout.ApplyContainers(mediaType);
         layout.ApplyProperties(mediaType, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
 
-        var result = await _mediaTypeService.CreateAsync(mediaType, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("mediaType.db create", def.Alias, () => _mediaTypeService.CreateAsync(mediaType, Constants.Security.SuperUserKey));
         if (result.Success)
             _logger.LogInformation("Created media type '{Alias}' ({Key}).", def.Alias, def.Key);
         else
@@ -250,7 +254,7 @@ internal sealed class MediaTypeSyncEngine
         if (def.ParentKey is not { } parentKey)
             return;
 
-        var parentType = await _mediaTypeService.GetAsync(parentKey);
+        var parentType = await SyncProfiler.MeasureAsync("mediaType.db get", parentKey.ToString(), () => _mediaTypeService.GetAsync(parentKey));
         if (parentType is null)
         {
             _logger.LogError("Parent media type '{ParentKey}' for '{Alias}' not found — is Umbraco fully installed?", parentKey, def.Alias);
@@ -290,7 +294,7 @@ internal sealed class MediaTypeSyncEngine
 
     private async Task SaveAsync(IMediaType mediaType, MediaTypeDefinition def, IReadOnlyList<string> changes)
     {
-        var result = await _mediaTypeService.UpdateAsync(mediaType, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("mediaType.db update", def.Alias, () => _mediaTypeService.UpdateAsync(mediaType, Constants.Security.SuperUserKey));
         if (result.Success)
             _logger.LogInformation("Updated media type '{Alias}' ({Key}): {Changes}.", def.Alias, def.Key, string.Join("; ", changes));
         else

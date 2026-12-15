@@ -60,7 +60,7 @@ internal sealed class ContentSeedingEngine
         if (def.Parent is not null && byType.TryGetValue(def.Parent, out var parentDef))
             parentId = EnsureSeed(parentDef, byType, resolvedIds, visiting);
 
-        var existing = _contentService.GetById(def.Key);
+        var existing = SyncProfiler.Measure("seed.db get", def.Name, () => _contentService.GetById(def.Key));
         if (existing is not null)
         {
             resolvedIds[def.ClrType] = existing.Id;
@@ -75,17 +75,17 @@ internal sealed class ContentSeedingEngine
         }
 
         var alias = docTypeAttr.Alias ?? DocumentTypeScanner.ToAlias(def.DocumentType.Name);
-        var content = _contentService.Create(def.Name, parentId ?? Constants.System.Root, alias);
+        var content = SyncProfiler.Measure("seed.create", def.Name, () => _contentService.Create(def.Name, parentId ?? Constants.System.Root, alias));
         content.Key = def.Key;
 
-        var saveResult = _contentService.Save(content);
+        var saveResult = SyncProfiler.Measure("seed.db save", def.Name, () => _contentService.Save(content));
         if (!saveResult.Success)
         {
             _logger.LogError("Failed to save seed content '{Name}' ({Key}): {Status}.", def.Name, def.Key, saveResult.Result);
             return null;
         }
 
-        var publishResult = _contentService.Publish(content, new[] { "*" });
+        var publishResult = SyncProfiler.Measure("seed.db publish", def.Name, () => _contentService.Publish(content, new[] { "*" }));
         if (!publishResult.Success)
             _logger.LogError("Failed to publish seed content '{Name}' ({Key}): {Status}.", def.Name, def.Key, publishResult.Result);
 

@@ -6,6 +6,7 @@ using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Models.ContentEditing;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core;
+using Umbraco.Cms.Core.Services.OperationStatus;
 using Umbraco.Cms.Core.Strings;
 
 namespace uCodeFirst.Sync;
@@ -40,67 +41,85 @@ internal sealed class ContentTypeSyncEngine
         var context = new SyncContext(definitions, new FolderResolver<IContentType>(_contentTypeService, "folder", _logger));
 
         // Pass 1: create/update all types (document types, element types, composition types)
-        foreach (var def in definitions)
+        using (SyncProfiler.Measure("contentType.pass1 (core)"))
         {
-            var existing = await _contentTypeService.GetAsync(def.Key);
-            if (existing is null)
+            foreach (var def in definitions)
             {
-                await CreateAsync(def, dataTypeByKey, context);
-                continue;
-            }
+                using var _ = SyncProfiler.Measure("contentType.pass1 per type", def.Alias);
 
-            var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
-            var changes = DiffCore(existing, def, layout, context, strategy, plan: null);
-            if (changes.Count == 0)
-            {
-                _logger.LogDebug("Content type '{Alias}' is unchanged.", def.Alias);
-                continue;
-            }
+                var existing = await GetAsync(def.Key, def.Alias);
+                if (existing is null)
+                {
+                    await CreateAsync(def, dataTypeByKey, context);
+                    continue;
+                }
 
-            await ApplyCoreAsync(existing, def, layout, dataTypeByKey, context, strategy);
-            await SaveAsync(existing, def, changes);
+                var layout = ResolveLayout(def, existing);
+                List<string> changes;
+                using (SyncProfiler.Measure("contentType.diff core", def.Alias))
+                    changes = DiffCore(existing, def, layout, context, strategy, plan: null);
+                if (changes.Count == 0)
+                {
+                    _logger.LogDebug("Content type '{Alias}' is unchanged.", def.Alias);
+                    continue;
+                }
+
+                using (SyncProfiler.Measure("contentType.apply core", def.Alias))
+                    await ApplyCoreAsync(existing, def, layout, dataTypeByKey, context, strategy);
+                await SaveAsync(existing, def, changes);
+            }
         }
 
         // Pass 2: wire AllowedChildren — after pass 1, so every referenced child type exists.
-        foreach (var def in definitions)
+        using (SyncProfiler.Measure("contentType.pass2 (allowed children)"))
         {
-            if (def.AllowedChildTypes.Count == 0)
-                continue;
+            foreach (var def in definitions)
+            {
+                if (def.AllowedChildTypes.Count == 0)
+                    continue;
 
-            var contentType = await _contentTypeService.GetAsync(def.Key);
-            if (contentType is null)
-                continue;
+                var contentType = await GetAsync(def.Key, def.Alias);
+                if (contentType is null)
+                    continue;
 
-            var changes = DiffAllowedChildren(contentType, def, context);
-            if (changes.Count == 0)
-                continue;
+                List<string> changes;
+                using (SyncProfiler.Measure("contentType.diff allowed children", def.Alias))
+                    changes = DiffAllowedChildren(contentType, def, context);
+                if (changes.Count == 0)
+                    continue;
 
-            contentType.AllowedContentTypes = BuildAllowedChildren(def, context);
-            await SaveAsync(contentType, def, changes);
+                contentType.AllowedContentTypes = BuildAllowedChildren(def, context);
+                await SaveAsync(contentType, def, changes);
+            }
         }
 
         // Pass 3: wire compositions — after pass 1, so every composed type exists.
-        foreach (var def in definitions)
+        using (SyncProfiler.Measure("contentType.pass3 (compositions)"))
         {
-            var contentType = await _contentTypeService.GetAsync(def.Key);
-            if (contentType is null)
-                continue;
-
-            var changes = DiffCompositions(contentType, def, context);
-            if (changes.Count == 0)
-                continue;
-
-            foreach (var staleKey in StaleCompositionKeys(contentType, def, context))
-                contentType.RemoveContentType(staleKey);
-
-            foreach (var compositionKey in def.CompositionKeys)
+            foreach (var def in definitions)
             {
-                var composition = await _contentTypeService.GetAsync(compositionKey);
-                if (composition is not null)
-                    contentType.AddContentType(composition);
-            }
+                var contentType = await GetAsync(def.Key, def.Alias);
+                if (contentType is null)
+                    continue;
 
-            await SaveAsync(contentType, def, changes);
+                List<string> changes;
+                using (SyncProfiler.Measure("contentType.diff compositions", def.Alias))
+                    changes = DiffCompositions(contentType, def, context);
+                if (changes.Count == 0)
+                    continue;
+
+                foreach (var staleKey in StaleCompositionKeys(contentType, def, context))
+                    contentType.RemoveContentType(staleKey);
+
+                foreach (var compositionKey in def.CompositionKeys)
+                {
+                    var composition = await GetAsync(compositionKey, context.Describe(compositionKey));
+                    if (composition is not null)
+                        contentType.AddContentType(composition);
+                }
+
+                await SaveAsync(contentType, def, changes);
+            }
         }
     }
 
@@ -119,17 +138,23 @@ internal sealed class ContentTypeSyncEngine
 
         foreach (var def in definitions)
         {
-            var existing = await _contentTypeService.GetAsync(def.Key);
+            using var _ = SyncProfiler.Measure("contentType.plan per type", def.Alias);
+
+            var existing = await GetAsync(def.Key, def.Alias);
             if (existing is null)
             {
                 plan.ToCreate.Add(new PlanItem(def.Alias, def.Key));
                 continue;
             }
 
-            var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
-            var changes = DiffCore(existing, def, layout, context, strategy, plan);
-            changes.AddRange(DiffAllowedChildren(existing, def, context));
-            changes.AddRange(DiffCompositions(existing, def, context));
+            var layout = ResolveLayout(def, existing);
+            List<string> changes;
+            using (SyncProfiler.Measure("contentType.diff core", def.Alias))
+                changes = DiffCore(existing, def, layout, context, strategy, plan);
+            using (SyncProfiler.Measure("contentType.diff allowed children", def.Alias))
+                changes.AddRange(DiffAllowedChildren(existing, def, context));
+            using (SyncProfiler.Measure("contentType.diff compositions", def.Alias))
+                changes.AddRange(DiffCompositions(existing, def, context));
 
             if (changes.Count > 0)
                 plan.ToUpdate.Add(new PlanItem(def.Alias, def.Key, changes));
@@ -164,7 +189,9 @@ internal sealed class ContentTypeSyncEngine
         Compare(changes, "history cleanup: keep all versions newer than days", existing.HistoryCleanup?.KeepAllVersionsNewerThanDays, def.KeepAllVersionsNewerThanDays);
         Compare(changes, "history cleanup: keep latest version per day for days", existing.HistoryCleanup?.KeepLatestVersionPerDayForDays, def.KeepLatestVersionPerDayForDays);
 
-        var targetParentId = context.Folders.TryResolve(def.Folder);
+        int? targetParentId;
+        using (SyncProfiler.Measure("contentType.diff core: folder", def.Alias))
+            targetParentId = context.Folders.TryResolve(def.Folder);
         if (targetParentId is null)
             changes.Add($"folder: create '{def.Folder}' and move there");
         else if (existing.ParentId != targetParentId)
@@ -173,11 +200,16 @@ internal sealed class ContentTypeSyncEngine
         if (TemplateChange(existing, def) is { } templateChange)
             changes.Add(templateChange);
 
-        layout.DiffContainers(existing, changes);
-        layout.DiffProperties(existing, def.Properties, changes);
+        using (SyncProfiler.Measure("contentType.diff core: containers", def.Alias))
+            layout.DiffContainers(existing, changes);
+        using (SyncProfiler.Measure("contentType.diff core: properties", def.Alias))
+            layout.DiffProperties(existing, def.Properties, changes);
 
         if (strategy == CodeFirstStrategy.Destructive)
-            layout.DiffStale(existing, def.Properties, def.Alias, plan, changes);
+        {
+            using (SyncProfiler.Measure("contentType.diff core: stale", def.Alias))
+                layout.DiffStale(existing, def.Properties, def.Alias, plan, changes);
+        }
 
         return changes;
     }
@@ -247,7 +279,13 @@ internal sealed class ContentTypeSyncEngine
 
     private async Task CreateAsync(DocumentTypeDefinition def, Dictionary<Guid, IDataType> dataTypeByKey, SyncContext context)
     {
-        var contentType = new ContentType(_shortStringHelper, parentId: context.Folders.Ensure(def.Folder) ?? -1)
+        using var _ = SyncProfiler.Measure("contentType.create (total)", def.Alias);
+
+        int parentId;
+        using (SyncProfiler.Measure("contentType.folder ensure", def.Alias))
+            parentId = context.Folders.Ensure(def.Folder) ?? -1;
+
+        var contentType = new ContentType(_shortStringHelper, parentId)
         {
             Key = def.Key,
             Alias = def.Alias,
@@ -266,12 +304,16 @@ internal sealed class ContentTypeSyncEngine
             }
         };
 
-        var layout = ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing: null);
-        layout.ApplyContainers(contentType);
-        layout.ApplyProperties(contentType, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
+        var layout = ResolveLayout(def, existing: null);
+        using (SyncProfiler.Measure("contentType.apply containers", def.Alias))
+            layout.ApplyContainers(contentType);
+        using (SyncProfiler.Measure("contentType.apply properties", def.Alias))
+            layout.ApplyProperties(contentType, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
         await ApplyTemplateAsync(contentType, def);
 
-        var result = await _contentTypeService.CreateAsync(contentType, Constants.Security.SuperUserKey);
+        Attempt<ContentTypeOperationStatus> result;
+        using (SyncProfiler.Measure("contentType.db create", def.Alias))
+            result = await _contentTypeService.CreateAsync(contentType, Constants.Security.SuperUserKey);
         if (result.Success)
             _logger.LogInformation("Created content type '{Alias}' ({Key}).", def.Alias, def.Key);
         else
@@ -303,14 +345,22 @@ internal sealed class ContentTypeSyncEngine
         historyCleanup.KeepLatestVersionPerDayForDays = def.KeepLatestVersionPerDayForDays;
         existing.HistoryCleanup = historyCleanup;
 
-        if (context.Folders.Ensure(def.Folder) is { } targetParentId && existing.ParentId != targetParentId)
+        int? folderId;
+        using (SyncProfiler.Measure("contentType.folder ensure", def.Alias))
+            folderId = context.Folders.Ensure(def.Folder);
+        if (folderId is { } targetParentId && existing.ParentId != targetParentId)
             existing.ParentId = targetParentId;
 
-        layout.ApplyContainers(existing);
-        layout.ApplyProperties(existing, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
+        using (SyncProfiler.Measure("contentType.apply containers", def.Alias))
+            layout.ApplyContainers(existing);
+        using (SyncProfiler.Measure("contentType.apply properties", def.Alias))
+            layout.ApplyProperties(existing, def.Properties, dataTypeByKey, _shortStringHelper, _logger, def.ClrType.Name);
 
         if (strategy == CodeFirstStrategy.Destructive)
-            layout.ApplyStale(existing, def.Properties, def.Alias, _logger);
+        {
+            using (SyncProfiler.Measure("contentType.apply stale", def.Alias))
+                layout.ApplyStale(existing, def.Properties, def.Alias, _logger);
+        }
 
         if (TemplateChange(existing, def) is not null)
             await ApplyTemplateAsync(existing, def);
@@ -318,7 +368,9 @@ internal sealed class ContentTypeSyncEngine
 
     private async Task SaveAsync(IContentType contentType, DocumentTypeDefinition def, IReadOnlyList<string> changes)
     {
-        var result = await _contentTypeService.UpdateAsync(contentType, Constants.Security.SuperUserKey);
+        Attempt<ContentTypeOperationStatus> result;
+        using (SyncProfiler.Measure("contentType.db update", def.Alias))
+            result = await _contentTypeService.UpdateAsync(contentType, Constants.Security.SuperUserKey);
         if (result.Success)
             _logger.LogInformation("Updated content type '{Alias}' ({Key}): {Changes}.", def.Alias, def.Key, string.Join("; ", changes));
         else
@@ -334,10 +386,13 @@ internal sealed class ContentTypeSyncEngine
             return;
         }
 
-        var template = await _templateService.GetAsync(def.DefaultTemplate);
+        ITemplate? template;
+        using (SyncProfiler.Measure("contentType.template db get", def.DefaultTemplate))
+            template = await _templateService.GetAsync(def.DefaultTemplate);
 
         if (template is null)
         {
+            using var _ = SyncProfiler.Measure("contentType.template db create", def.DefaultTemplate);
             var result = await _templateService.CreateAsync(
                 def.DefaultTemplate,
                 def.DefaultTemplate,
@@ -358,6 +413,18 @@ internal sealed class ContentTypeSyncEngine
 
         contentType.AllowedTemplates = [template];
         contentType.DefaultTemplateId = template.Id;
+    }
+
+    private async Task<IContentType?> GetAsync(Guid key, string alias)
+    {
+        using var _ = SyncProfiler.Measure("contentType.db get", alias);
+        return await _contentTypeService.GetAsync(key);
+    }
+
+    private static ContentTypeLayout ResolveLayout(DocumentTypeDefinition def, IContentType? existing)
+    {
+        using var _ = SyncProfiler.Measure("contentType.layout resolve", def.Alias);
+        return ContentTypeLayout.Resolve(def.Properties, def.GroupDeclarations, existing);
     }
 
     private static List<ContentTypeSort> BuildAllowedChildren(DocumentTypeDefinition def, SyncContext context)

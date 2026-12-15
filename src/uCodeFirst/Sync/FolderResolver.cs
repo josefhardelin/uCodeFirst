@@ -58,8 +58,8 @@ internal sealed class FolderResolver<TItem>
             }
 
             var folderKey = DeterministicKey(builtPath);
-            var existing = _service.GetContainer(folderKey)
-                ?? _service.GetContainers(segment, level: i + 1).FirstOrDefault(c => c.ParentId == parentId);
+            var existing = SyncProfiler.Measure("folder.db get by key", builtPath, () => _service.GetContainer(folderKey))
+                ?? SyncProfiler.Measure("folder.db get by name", builtPath, () => _service.GetContainers(segment, level: i + 1).FirstOrDefault(c => c.ParentId == parentId));
 
             if (existing is not null)
             {
@@ -71,7 +71,7 @@ internal sealed class FolderResolver<TItem>
             if (!create)
                 return null;
 
-            var result = _service.CreateContainer(parentId, folderKey, segment, Constants.Security.SuperUserId);
+            var result = SyncProfiler.Measure("folder.db create", builtPath, () => _service.CreateContainer(parentId, folderKey, segment, Constants.Security.SuperUserId));
             if (result.Success && result.Result?.Entity is not null)
             {
                 _idByPath[builtPath] = result.Result.Entity.Id;

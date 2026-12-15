@@ -336,6 +336,7 @@ with configuration. `Enabled` defaults to `true`, so set it to `false` explicitl
 | `uCodeFirst:Enabled` | `true` | Sync the C# schema into the database on startup. |
 | `uCodeFirst:DryRunOnStartup` | `true` | Only when `Enabled` is `false`: compute the plan at startup and log it — as a **warning** when the database differs from the code (e.g. a deployment whose uSync import didn't run), as information when it matches. `false` skips all startup work. |
 | `uCodeFirst:Strategy` | `NonDestructive` | `Destructive` also removes properties (and groups left empty) that are no longer declared in code. |
+| `uCodeFirst:DetailedTimings` | `false` | After the startup sync or dry run, log a timing breakdown: count/total/avg/max per operation (scanning, every database get/create/update, diffs, folder lookups, each pass), plus the 25 slowest individual operations. For profiling slow startups. |
 
 This keeps production schema changes deliberate and uSync-controlled.
 

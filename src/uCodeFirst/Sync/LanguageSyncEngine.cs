@@ -48,7 +48,7 @@ internal sealed class LanguageSyncEngine
             await EnsureLanguageAsync(fb, definition, byMember, visited, ct);
         }
 
-        var existing = await _languageService.GetAsync(lang.IsoCode);
+        var existing = await SyncProfiler.MeasureAsync("language.db get", lang.IsoCode, () => _languageService.GetAsync(lang.IsoCode));
         if (existing is not null)
         {
             await UpdateIfChangedAsync(existing, lang, fallbackLang, ct);
@@ -73,7 +73,7 @@ internal sealed class LanguageSyncEngine
             FallbackIsoCode = fallbackLang?.IsoCode,
         };
 
-        var result = await _languageService.CreateAsync(language, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("language.db create", lang.IsoCode, () => _languageService.CreateAsync(language, Constants.Security.SuperUserKey));
 
         if (!result.Success)
         {
@@ -104,7 +104,7 @@ internal sealed class LanguageSyncEngine
         existing.IsMandatory = lang.IsMandatory;
         existing.FallbackIsoCode = targetFallback;
 
-        var result = await _languageService.UpdateAsync(existing, Constants.Security.SuperUserKey);
+        var result = await SyncProfiler.MeasureAsync("language.db update", lang.IsoCode, () => _languageService.UpdateAsync(existing, Constants.Security.SuperUserKey));
 
         if (!result.Success)
         {
