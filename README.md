@@ -146,6 +146,8 @@ public partial class NewsArticle : PublishedContentModel
 
 `this.PropertyValue<T>(_publishedValueFallback)` reads a property with the alias sync gives it: the property editor attribute's `Alias` if set, otherwise the property name with its first letter lowered (`Headline` → `headline`). It looks the alias up on the property, a base class, or the composition that declares it, so composing classes need no aliases either. The alias is written at most once: `[TextString(Alias = "SEOTitle")] public string? SeoTitle => this.PropertyValue<string>(_publishedValueFallback);`. It finds the property by the caller's name, so call it directly from the property's getter; elsewhere, use Umbraco's `Value<T>(fallback, "alias")`. It's in the `uCodeFirst` namespace, and takes the same optional `culture`, `segment`, `fallback` and `defaultValue` as `Value<T>`.
 
+For another culture or segment outside the model (typically a view), use `startPage.PropertyValueFor(x => x.Heading, culture)` — not Umbraco's `ValueFor`, which finds the alias through ModelsBuilder's `[ImplementPropertyType]` and throws without it. The `UCF004` analyzer reports `ValueFor` on such a property as a build error (views included), with a code fix.
+
 ### GUIDs
 
 Every document type — and every data type, dictionary item and template — needs a **stable, explicit GUID**, set via `Guid = "..."` (a settable property, not a constructor argument). Easiest: leave it unset — the `UCF001` Roslyn analyzer flags the missing GUID as a build error with a code fixer that generates one for you. Or generate one yourself with `uuidgen` (macOS/Linux), `New-Guid` (PowerShell), or any online tool. Never change it once set — it's the stable identity across environments and renames.
@@ -424,6 +426,7 @@ auto-populates agent config today; every real mechanism needs an explicit action
 - [x] Code-first data type classes (`DataTypeBase` hierarchy, `[DataType]` attribute)
 - [x] Roslyn analyzer (UCF001 — build error on missing GUID, with code fixer)
 - [x] Roslyn analyzer (UCF003 — warns when a consumer type shadows a `uCodeFirst.*` base/wrapper type name)
+- [x] Roslyn analyzer (UCF004 — build error on Umbraco's `ValueFor` against a property without `[ImplementPropertyType]`, with a code fix to `PropertyValueFor`)
 - [x] Media types
 - [x] Dictionary items (keys/hierarchy only — code owns structure, translations are backoffice/uSync-owned)
 - [x] Languages

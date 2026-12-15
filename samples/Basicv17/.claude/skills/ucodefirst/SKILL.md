@@ -59,7 +59,9 @@ expressed as C# attributes in this specific library, and this project's own conv
    this boilerplate verbatim from an existing sibling class in this sample rather than reconstructing it.
    `PropertyValue<T>` reads the alias sync uses (the attribute's `Alias`, else the camel-cased property
    name, also through base classes and compositions) and finds the property by the caller's name — so
-   never write the alias string in a getter, and only call it directly from a property getter.
+   never write the alias string in a getter, and only call it directly from a property getter. To read
+   another culture/segment from outside the model (e.g. a view), use `model.PropertyValueFor(x => x.Prop, culture)`,
+   never Umbraco's `ValueFor` — it needs ModelsBuilder's `[ImplementPropertyType]` and throws without it (UCF004).
 6. **Configured editors can't be set via named attribute arguments** — `DataTypeBase`'s config properties
    (dropdown options, Block List/Grid contents, slider min/max/step, dynamic-root config) are get-only.
    They need their own `[DataType("...", Guid = "...")]`-decorated class subclassing the relevant
