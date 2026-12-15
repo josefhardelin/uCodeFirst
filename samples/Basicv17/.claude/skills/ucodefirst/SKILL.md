@@ -26,7 +26,7 @@ expressed as C# attributes in this specific library, and this project's own conv
 | Configured/shared editor (dropdown options, Block List/Grid contents, slider min/max, dynamic-root pickers) | A custom class subclassing the relevant `*DataType` base, decorated `[DataType]` — see `Models/DataTypes/*.cs` in this sample |
 | Editor with no typed base (package/custom editors, other core editors) | A `[DataType]` class subclassing `PassThroughDataType` with `EditorAlias`, `EditorUiAlias` and `Configuration` (raw JSON) — see `Models/DataTypes/EmailAddress.cs` |
 | Tab/group | `[Group(Groups.X, SortOrder: n)]` on each property; a group nested in a tab is `[Group("Meta Tags", SortOrder: n, Tab = "SEO")]`; a property in no tab/group at all is `[Group(Groups.None, SortOrder: n)]`. Tab/group sort order, alias or Tab-vs-Group overrides: `[PropertyGroup("SEO", SortOrder = 20)]` on the class/interface (see `Models/Compositions/ISeoComposition.cs`) |
-| Template | A `[Template]`-decorated `const string` field on a `static class`; the field's own literal value is the alias, referenced by `[DocumentType(DefaultTemplate: Templates.X)]` — no separate alias string to keep in sync (see `Models/Templates.cs`) |
+| Template | A `[Template(Guid = ...)]`-decorated `const string` field on a `static class`; the field's own literal value is the alias, the `Guid` its Umbraco key (match uSync's when adopting an existing template), referenced by `[DocumentType(DefaultTemplate: Templates.X)]` — no separate alias string to keep in sync (see `Models/Templates.cs`) |
 | Master/parent template | `Master =` property on `[Template]`, set to another `const string` field declared in the same class, e.g. `Master = Layout` |
 | Allowed children | `[AllowedChildren(typeof(X), typeof(Y))]` on the parent doctype |
 | Dictionary item | `[DictionaryItem(Guid = ...)]` on a `const string` field; nested static classes become parent items. Key defaults to the const's `nameof(...)` value (field) or the class name (parent) — set `Alias = "..."` on either when the real Umbraco key needs characters a C# identifier can't hold, e.g. spaces. A parent class only needs the attribute for `Alias`; with it, it needs a `Guid` too (see `Models/Dictionary/DictionaryKeys.cs`) |
@@ -139,7 +139,8 @@ attributes). Match the project's existing namespace/folder convention (e.g. `Mod
 **Step 5 — template + view**, only if Step 3 confirmed a template is needed:
 - Reusing an existing template: just set `DefaultTemplate` to its `Templates.X` const.
 - New template: add a `[Template]`-decorated `const string` field to `Models/Templates.cs` (e.g.
-  `[Template(Master = Layout)] public const string ArticlePage = "articlePage";`), reference it via
+  `[Template(Master = Layout)] public const string ArticlePage = "articlePage";`, `Guid` left unset for
+  `UCF001`'s code fixer), reference it via
   `DefaultTemplate: Templates.ArticlePage`, and create `Views/<alias>.cshtml`
   (`@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<TheClass>`, rendering the properties the
   class exposes). Mirror an existing `.cshtml` in `Views/` for the exact boilerplate — only set

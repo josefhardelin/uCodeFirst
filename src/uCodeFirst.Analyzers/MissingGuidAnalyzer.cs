@@ -13,12 +13,12 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Missing GUID on code-first type or dictionary item",
+        title: "Missing GUID on code-first type, dictionary item or template",
         messageFormat: "[{0}] on '{1}' is missing a Guid — use the code fixer to generate one",
         category: "uCodeFirst",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "All code-first type and dictionary item attributes require a stable, unique GUID. Use the code fixer to generate one.");
+        description: "All code-first type, dictionary item and template attributes require a stable, unique GUID. Use the code fixer to generate one.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -29,7 +29,8 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
         "CompositionType", "CompositionTypeAttribute",
         "DataType", "DataTypeAttribute",
         "SeedContent", "SeedContentAttribute",
-        "DictionaryItem", "DictionaryItemAttribute");
+        "DictionaryItem", "DictionaryItemAttribute",
+        "Template", "TemplateAttribute");
 
     public override void Initialize(AnalysisContext context)
     {
@@ -52,7 +53,7 @@ public sealed class MissingGuidAnalyzer : DiagnosticAnalyzer
         if (attrName is null || !WatchedAttributes.Contains(attrName))
             return;
 
-        // Only fire on class/interface declarations, and on fields ([DictionaryItem] const strings)
+        // Only fire on class/interface declarations, and on fields ([DictionaryItem]/[Template] const strings)
         if (attributeSyntax.Parent?.Parent is not (ClassDeclarationSyntax or InterfaceDeclarationSyntax or FieldDeclarationSyntax))
             return;
 

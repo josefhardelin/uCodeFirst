@@ -144,7 +144,7 @@ public partial class NewsArticle : PublishedContentModel
 
 ### GUIDs
 
-Every document type needs a **stable, explicit GUID**, set via `Guid = "..."` (a settable property, not a constructor argument). Easiest: leave it unset — the `UCF001` Roslyn analyzer flags the missing GUID as a build error with a code fixer that generates one for you. Or generate one yourself with `uuidgen` (macOS/Linux), `New-Guid` (PowerShell), or any online tool. Never change it once set — it's the stable identity across environments and renames.
+Every document type — and every data type, dictionary item and template — needs a **stable, explicit GUID**, set via `Guid = "..."` (a settable property, not a constructor argument). Easiest: leave it unset — the `UCF001` Roslyn analyzer flags the missing GUID as a build error with a code fixer that generates one for you. Or generate one yourself with `uuidgen` (macOS/Linux), `New-Guid` (PowerShell), or any online tool. Never change it once set — it's the stable identity across environments and renames.
 
 ### Property editors
 

@@ -15,10 +15,10 @@ public class TemplateSyncEngineTests
 {
     private static class Templates
     {
-        [Template]
+        [Template(Guid = "40000000-0000-0000-0000-000000000001")]
         public const string Layout = "_layout";
 
-        [Template(Master = Layout)]
+        [Template(Master = Layout, Guid = "40000000-0000-0000-0000-000000000002")]
         public const string Page = "page";
     }
 
@@ -77,6 +77,34 @@ public class TemplateSyncEngineTests
         Assert.That(page.Content, Is.EqualTo("@inherits SomeBase\n<h1>No layout directive here</h1>"));
     }
 
+    [Test]
+    public async Task SyncAsync_CreatesMissingTemplates_WithDeclaredKeys()
+    {
+        var service = new FakeTemplateService();
+        var engine = new TemplateSyncEngine(service, NullLogger<TemplateSyncEngine>.Instance);
+
+        await engine.SyncAsync(Scan());
+
+        Assert.That(service.CreateCallCount, Is.EqualTo(2));
+        Assert.That((await service.GetAsync("_layout"))!.Key, Is.EqualTo(Guid.Parse("40000000-0000-0000-0000-000000000001")));
+        Assert.That((await service.GetAsync("page"))!.Key, Is.EqualTo(Guid.Parse("40000000-0000-0000-0000-000000000002")));
+    }
+
+    [Test]
+    public async Task SyncAsync_ReusesExistingTemplate_WhenKeyDiffersFromDeclared()
+    {
+        var layout = new FakeTemplate("_layout", masterAlias: null, content: null) { Key = Guid.NewGuid() };
+        var page = new FakeTemplate("page", masterAlias: "_layout", content: "Layout = \"_layout.cshtml\";\r\n");
+
+        var service = new FakeTemplateService(layout, page);
+        var engine = new TemplateSyncEngine(service, NullLogger<TemplateSyncEngine>.Instance);
+
+        await engine.SyncAsync(Scan());
+
+        Assert.That(service.CreateCallCount, Is.EqualTo(0));
+        Assert.That(service.UpdateCallCount, Is.EqualTo(0));
+    }
+
     // Minimal fake covering only what TemplateSyncEngine reads/writes: Alias, MasterTemplateAlias,
     // Content. Other ITemplate members are unused by the engine and throw if ever exercised.
     private sealed class FakeTemplate(string alias, string? masterAlias, string? content) : ITemplate
@@ -118,7 +146,7 @@ public class TemplateSyncEngineTests
         public IEnumerable<string> GetWereDirtyProperties() => [];
     }
 
-    // Minimal fake covering only what TemplateSyncEngine calls (GetAsync/UpdateAsync, and CreateAsync
+    // Minimal fake covering only what TemplateSyncEngine calls (GetAsync by key/alias, UpdateAsync, and CreateAsync
     // for templates that don't exist yet). Other ITemplateService members are unused and throw.
     private sealed class FakeTemplateService(params FakeTemplate[] existing) : ITemplateService
     {
@@ -130,10 +158,13 @@ public class TemplateSyncEngineTests
         public Task<ITemplate?> GetAsync(string? alias) =>
             Task.FromResult(alias is not null ? _byAlias.GetValueOrDefault(alias) : null);
 
+        public Task<ITemplate?> GetAsync(Guid id) =>
+            Task.FromResult(_byAlias.Values.FirstOrDefault(t => t.Key == id));
+
         public Task<Attempt<ITemplate, TemplateOperationStatus>> CreateAsync(string name, string alias, string? content, Guid userKey, Guid? templateKey = null)
         {
             CreateCallCount++;
-            var template = new FakeTemplate(alias, null, content);
+            var template = new FakeTemplate(alias, null, content) { Key = templateKey ?? Guid.NewGuid() };
             _byAlias[alias] = template;
             return Task.FromResult(Attempt.SucceedWithStatus(TemplateOperationStatus.Success, (ITemplate)template));
         }
@@ -149,7 +180,6 @@ public class TemplateSyncEngineTests
         public Task<IEnumerable<ITemplate>> GetAllAsync(Guid[] keys) => throw new NotImplementedException();
         public Task<IEnumerable<ITemplate>> GetChildrenAsync(int masterTemplateId) => throw new NotImplementedException();
         public Task<ITemplate?> GetAsync(int id) => throw new NotImplementedException();
-        public Task<ITemplate?> GetAsync(Guid id) => throw new NotImplementedException();
         public Task<IEnumerable<ITemplate>> GetDescendantsAsync(int masterTemplateId) => throw new NotImplementedException();
         public Task<Attempt<ITemplate, TemplateOperationStatus>> CreateForContentTypeAsync(string contentTypeAlias, string? contentTypeName, Guid userKey) => throw new NotImplementedException();
         public Task<Attempt<ITemplate, TemplateOperationStatus>> CreateAsync(ITemplate template, Guid userKey) => throw new NotImplementedException();

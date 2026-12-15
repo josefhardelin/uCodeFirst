@@ -79,6 +79,30 @@ public class MissingGuidAnalyzerTests
         await Verify(source);
     }
 
+    [Test]
+    public async Task TemplateField_WithoutGuid_ReportsDiagnostic()
+    {
+        const string source = """
+            using uCodeFirst.Attributes;
+
+            public static class Templates
+            {
+                [{|#0:Template|}]
+                public const string Layout = "_Layout";
+
+                [{|#1:Template(Master = Layout)|}]
+                public const string Page = "page";
+
+                [Template(Master = Layout, Guid = "5c0e6f43-8a43-4d0b-9d0e-6f2d1b9e4a11")]
+                public const string Article = "article";
+            }
+            """;
+
+        await Verify(source,
+            new DiagnosticResult(MissingGuidAnalyzer.DiagnosticId, DiagnosticSeverity.Error).WithLocation(0).WithArguments("Template", "Layout"),
+            new DiagnosticResult(MissingGuidAnalyzer.DiagnosticId, DiagnosticSeverity.Error).WithLocation(1).WithArguments("Template", "Page"));
+    }
+
     private static async Task Verify(string source, params DiagnosticResult[] expected)
     {
         var test = new CSharpAnalyzerTest<MissingGuidAnalyzer, NUnitVerifier>

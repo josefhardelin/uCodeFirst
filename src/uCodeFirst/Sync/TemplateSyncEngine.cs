@@ -9,6 +9,9 @@ using Umbraco.Cms.Core.Services;
 namespace uCodeFirst.Sync;
 
 // Code owns which [Template]-registered templates exist and their master/parent relationship.
+// A missing template is created with the GUID the code declares as its Umbraco key (so it matches
+// uSync's key for it). An existing one is found by that GUID first, then by alias: one created
+// before it had a GUID in code (or by hand) keeps its key, and a warning names the GUID to use.
 // Like the language engine, an existing template's master is kept in sync on every run — but
 // unlike view content in general, which is never touched, this is scoped to rewriting only the
 // single `Layout = "...";` line itself, never the rest of a template's hand-authored content.
@@ -62,9 +65,17 @@ internal sealed class TemplateSyncEngine
             await EnsureTemplateAsync(master, byMember, visited, ct);
         }
 
-        var existing = await SyncProfiler.MeasureAsync("template.db get", def.Alias, () => _templateService.GetAsync(def.Alias));
+        var existing = await SyncProfiler.MeasureAsync("template.db get", def.Alias,
+            async () => await _templateService.GetAsync(def.Key) ?? await _templateService.GetAsync(def.Alias));
         if (existing is not null)
         {
+            if (existing.Key != def.Key)
+            {
+                _logger.LogWarning(
+                    "Template '{Alias}' already exists with key {ExistingKey}, not the declared {DeclaredKey}; left as is. Set its Guid in code to the existing key to match.",
+                    def.Alias, existing.Key, def.Key);
+            }
+
             await UpdateMasterIfChangedAsync(existing, masterDef, ct);
             return;
         }
@@ -73,7 +84,7 @@ internal sealed class TemplateSyncEngine
             ? $"@{{\n\tLayout = \"{masterDef.Alias}.cshtml\";\n}}"
             : null;
 
-        var result = await SyncProfiler.MeasureAsync("template.db create", def.Alias, () => _templateService.CreateAsync(def.Alias, def.Alias, content, Constants.Security.SuperUserKey));
+        var result = await SyncProfiler.MeasureAsync("template.db create", def.Alias, () => _templateService.CreateAsync(def.Alias, def.Alias, content, Constants.Security.SuperUserKey, def.Key));
 
         if (!result.Success)
         {

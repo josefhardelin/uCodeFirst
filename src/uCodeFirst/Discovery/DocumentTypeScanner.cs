@@ -429,7 +429,7 @@ internal sealed class DocumentTypeScanner
                     ? null
                     : stringConstFields.FirstOrDefault(f => (string)f.GetRawConstantValue()! == templateAttr.Master);
 
-                definitions.Add(new TemplateDefinition(field, alias, master));
+                definitions.Add(new TemplateDefinition(field, alias, templateAttr.Key, master));
             }
         }
 

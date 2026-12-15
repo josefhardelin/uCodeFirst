@@ -9,26 +9,35 @@ public class PreFlightValidatorTemplatesTests
 {
     private static class ValidTemplates
     {
-        [Template]
+        [Template(Guid = "40000000-0000-0000-0000-000000000001")]
         public const string Layout = "_layout";
 
-        [Template(Master = Layout)]
+        [Template(Master = Layout, Guid = "40000000-0000-0000-0000-000000000002")]
         public const string Page = "page";
     }
 
     private static class CyclicTemplates
     {
-        [Template(Master = B)]
+        [Template(Master = B, Guid = "40000000-0000-0000-0000-000000000003")]
         public const string A = "a";
 
-        [Template(Master = A)]
+        [Template(Master = A, Guid = "40000000-0000-0000-0000-000000000004")]
         public const string B = "b";
     }
 
     private static class SelfReferencingTemplate
     {
-        [Template(Master = Self)]
+        [Template(Master = Self, Guid = "40000000-0000-0000-0000-000000000005")]
         public const string Self = "self";
+    }
+
+    private static class DuplicateGuidTemplates
+    {
+        [Template(Guid = "40000000-0000-0000-0000-000000000006")]
+        public const string First = "first";
+
+        [Template(Guid = "40000000-0000-0000-0000-000000000006")]
+        public const string Second = "second";
     }
 
     private static IReadOnlyList<TemplateDefinition> Scan(Type containingType) =>
@@ -70,5 +79,17 @@ public class PreFlightValidatorTemplatesTests
             templateDefinitions: definitions);
 
         Assert.That(errors, Has.Some.Contains("cycle"));
+    }
+
+    [Test]
+    public void DuplicateGuid_ProducesError()
+    {
+        var definitions = Scan(typeof(DuplicateGuidTemplates));
+
+        var errors = new PreFlightValidator().Validate(
+            Array.Empty<DocumentTypeDefinition>(),
+            templateDefinitions: definitions);
+
+        Assert.That(errors, Has.Some.Contains("Duplicate template GUID"));
     }
 }

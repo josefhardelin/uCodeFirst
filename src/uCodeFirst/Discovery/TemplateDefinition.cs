@@ -8,4 +8,5 @@ namespace uCodeFirst.Discovery;
 internal sealed record TemplateDefinition(
     FieldInfo Member,
     string Alias,
+    Guid Key,
     FieldInfo? Master);

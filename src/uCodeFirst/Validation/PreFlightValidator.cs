@@ -319,12 +319,18 @@ internal sealed class PreFlightValidator
     private static void ValidateTemplates(IReadOnlyList<TemplateDefinition> definitions, List<string> errors)
     {
         var memberByAlias = new Dictionary<string, FieldInfo>(StringComparer.OrdinalIgnoreCase);
+        var memberByKey = new Dictionary<Guid, FieldInfo>();
         foreach (var def in definitions)
         {
             if (memberByAlias.TryGetValue(def.Alias, out var conflicting))
                 errors.Add($"Duplicate template alias '{def.Alias}': '{def.Member.DeclaringType?.FullName}.{def.Member.Name}' and '{conflicting.DeclaringType?.FullName}.{conflicting.Name}'.");
             else
                 memberByAlias[def.Alias] = def.Member;
+
+            if (memberByKey.TryGetValue(def.Key, out var conflictingKey))
+                errors.Add($"Duplicate template GUID '{def.Key}': '{def.Member.DeclaringType?.FullName}.{def.Member.Name}' and '{conflictingKey.DeclaringType?.FullName}.{conflictingKey.Name}'.");
+            else
+                memberByKey[def.Key] = def.Member;
 
             var rawMaster = def.Member.GetCustomAttribute<TemplateAttribute>()!.Master;
             if (rawMaster is not null && def.Master is null)
