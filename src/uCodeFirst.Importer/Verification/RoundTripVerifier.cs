@@ -172,6 +172,12 @@ internal static class RoundTripVerifier
             return null;
         }
 
+        // The import itself can cause these: nullability mismatches (the models compile with nullable enabled) and
+        // members hiding a base model's without "new" (or with a redundant one).
+        findings.AddRange(result.Diagnostics
+            .Where(d => d.Severity == DiagnosticSeverity.Warning && (d.Id.StartsWith("CS86", StringComparison.Ordinal) || d.Id is "CS0108" or "CS0109"))
+            .Select(d => $"compile: {d}"));
+
         stream.Position = 0;
         return loadContext.LoadFromStream(stream);
     }

@@ -31,6 +31,7 @@ public class ImporterTests
         var dataTypes = Directory.CreateDirectory(Path.Combine(_root, "uSync", "v17", "DataTypes")).FullName;
         var models = Directory.CreateDirectory(Path.Combine(_root, "models")).FullName;
         var dictionary = Directory.CreateDirectory(Path.Combine(_root, "uSync", "v17", "Dictionary")).FullName;
+        var mediaTypes = Directory.CreateDirectory(Path.Combine(_root, "uSync", "v17", "MediaTypes")).FullName;
 
         File.WriteAllText(Path.Combine(contentTypes, "home.config"), HomeConfig);
         File.WriteAllText(Path.Combine(contentTypes, "seomixin.config"), SeoMixinConfig);
@@ -46,6 +47,8 @@ public class ImporterTests
         // Spells the same C# name as its parent class — which a member can't have (CS0542).
         File.WriteAllText(Path.Combine(dictionary, "buttonsbang.config"), DictionaryConfig("33333333-0000-0000-0000-000000000004", "Buttons!", parent: "Buttons"));
         File.WriteAllText(Path.Combine(dictionary, "gone.config"), """<?xml version="1.0" encoding="utf-8"?><Empty Key="33333333-0000-0000-0000-0000000000ff" Alias="Gone" Change="Delete" />""");
+
+        File.WriteAllText(Path.Combine(mediaTypes, "image.config"), """<?xml version="1.0" encoding="utf-8"?><MediaType Key="44444444-0000-0000-0000-000000000001" Alias="Image" Level="1" />""");
 
         File.WriteAllText(Path.Combine(models, "Home.generated.cs"), HomeModel);
         File.WriteAllText(Path.Combine(models, "SeoMixin.generated.cs"), SeoMixinModel);
@@ -72,15 +75,15 @@ public class ImporterTests
     private string Read(string relativePath) => File.ReadAllText(Path.Combine(Output, relativePath));
 
     [Test]
-    public void Run_ImportsContentTypesAndUsedDataTypes_AndCopiesOtherModelsVerbatim()
+    public void Run_ImportsContentTypesAndUsedDataTypes_AndCleansUpOtherModels()
     {
         Assert.Multiple(() =>
         {
             Assert.That(_result.DocumentTypes, Is.EqualTo(2));
             Assert.That(_result.ElementTypes, Is.EqualTo(1));
-            Assert.That(_result.ModelFilesWritten, Is.EquivalentTo(new[] { "Home.cs", "SeoMixin.cs", "NewsItem.cs" }));
-            Assert.That(_result.CopiedVerbatim, Is.EqualTo(new[] { "Image.generated.cs" }));
-            Assert.That(Read("Models/Image.generated.cs"), Is.EqualTo(ImageModel));
+            Assert.That(_result.ModelFilesWritten, Is.EquivalentTo(new[] { "Pages/Home.cs", "Compositions/SeoMixin.cs", "Pages/NewsItem.cs" }));
+            Assert.That(_result.OtherModels, Is.EqualTo(new[] { "Media/Image.cs" }));
+            Assert.That(Read("Models/Media/Image.cs"), Is.EqualTo(ExpectedImage));
             Assert.That(_result.DataTypes.Select(d => d.Source.Name), Is.EquivalentTo(new[] { "Textstring", "Intro Picker" }), "Unused data types aren't generated.");
             Assert.That(_result.Warnings, Is.Empty);
         });
@@ -95,6 +98,38 @@ public class ImporterTests
         Assert.That(verification.ContentTypes, Is.EqualTo(3));
         Assert.That(verification.Properties, Is.EqualTo(6));
         Assert.That(verification.DictionaryItems, Is.EqualTo(4));
+    }
+
+    [Test]
+    public void Run_WithBaseNamespace_PutsModelsDataTypesAndDictionaryUnderIt()
+    {
+        Directory.Delete(Output, recursive: true);
+        _result = uCodeFirst.Importer.Importer.Run(new ImportOptions(Path.Combine(_root, "uSync"), Path.Combine(_root, "models"), Output, BaseNamespace: "Acme.CodeFirst"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("namespace Acme.CodeFirst.Models\n"));
+            Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("global::Acme.CodeFirst.Models.SeoMixin.GetMetaTitle("), "ModelsBuilder's fully qualified references move too.");
+            Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("using Acme.CodeFirst.DataTypes;"));
+            Assert.That(Read("Models/Media/Image.cs"), Is.EqualTo(ExpectedImage.Replace("Umbraco.Cms.Web.Common.PublishedModels", "Acme.CodeFirst.Models")));
+            Assert.That(Directory.EnumerateFiles(Path.Combine(Output, "DataTypes")).Select(File.ReadAllText),
+                Has.All.Contains("namespace Acme.CodeFirst.DataTypes;"));
+            Assert.That(Read("Dictionary/DictionaryKeys.cs"), Does.Contain("namespace Acme.CodeFirst.Dictionary;"));
+            Assert.That(Directory.EnumerateFiles(Output, "*.cs", SearchOption.AllDirectories).Select(File.ReadAllText),
+                Has.None.Contains("PublishedModels"));
+        });
+        Assert.That(Verify().Findings, Is.Empty, () => string.Join("\n", Verify().Findings));
+    }
+
+    [Test]
+    public void Run_WithModelsNamespace_OverridesTheBase()
+    {
+        Directory.Delete(Output, recursive: true);
+        uCodeFirst.Importer.Importer.Run(new ImportOptions(Path.Combine(_root, "uSync"), Path.Combine(_root, "models"), Output,
+            BaseNamespace: "Acme.CodeFirst", ModelsNamespace: "Acme.Models"));
+
+        Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("namespace Acme.Models\n"));
+        Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("using Acme.CodeFirst.DataTypes;"));
     }
 
     [Test]
@@ -137,7 +172,7 @@ public class ImporterTests
     [Test]
     public void Verify_EditedOutput_ReportsTheDifference()
     {
-        var home = Path.Combine(Output, "Models", "Home.cs");
+        var home = Path.Combine(Output, "Models", "Pages", "Home.cs");
         File.WriteAllText(home, File.ReadAllText(home).Replace("Name = \"Intro text\"", "Name = \"Intro\""));
 
         Assert.That(Verify().Findings, Has.Some.Contains("home.intro: name is 'Intro' in code, 'Intro text' in uSync"));
@@ -146,20 +181,49 @@ public class ImporterTests
     [Test]
     public void Run_ModelFile_KeepsModelsBuilderCodeAndAddsAttributes()
     {
-        var home = Read("Models/Home.cs");
+        var home = Read("Models/Pages/Home.cs");
 
         Assert.Multiple(() =>
         {
             Assert.That(home, Does.Not.Contain("<auto-generated"), "Analyzers skip generated code.");
-            Assert.That(home, Does.Contain("#nullable disable"));
             Assert.That(home, Does.Contain("using uCodeFirst.Attributes;"));
             Assert.That(home, Does.Contain("[AllowedChildren(typeof(NewsItem))]"));
             Assert.That(home, Does.Contain("\t\t[Group(\"Hero Text\", SortOrder: 1, Tab = \"Hero\")]\n\t\t[IntroPickerDataType(Name = \"Intro text\", ValidationRegex = \"^.{0,200}$\", LabelOnTop = true)]\n\t\t[ImplementPropertyType(\"intro\")]"));
             Assert.That(home, Does.Contain("[Group(Groups.None, SortOrder: 2)]"));
             Assert.That(home, Does.Contain("using uCodeFirst;"));
             Assert.That(home, Does.Contain("[PropertyGroup(\"Meta\", SortOrder = 3, IsGroup = true)]"));
-            Assert.That(home, Does.Contain("public virtual string Heading => this.Value<string>(_publishedValueFallback, \"heading\");"));
-            Assert.That(Read("Models/SeoMixin.cs"), Does.Contain("[CompositionOf(typeof(SeoMixin))]\n\tpublic partial interface ISeoMixin"));
+            Assert.That(home, Does.Contain("public virtual string? Heading => this.Value<string>(_publishedValueFallback, \"heading\");"));
+            Assert.That(Read("Models/Compositions/SeoMixin.cs"), Does.Contain("[CompositionOf(typeof(SeoMixin))]\n\tpublic partial interface ISeoMixin"));
+        });
+    }
+
+    [Test]
+    public void Run_ModelFile_DropsModelsBuilderToolingNoise()
+    {
+        var home = Read("Models/Pages/Home.cs");
+        var seo = Read("Models/Compositions/SeoMixin.cs");
+
+        Assert.Multiple(() =>
+        {
+            foreach (var file in new[] { home, seo })
+            {
+                Assert.That(file, Does.Not.Contain("GeneratedCode"));
+                Assert.That(file, Does.Not.Contain("MaybeNull"));
+                Assert.That(file, Does.Not.Contain("///"));
+                Assert.That(file, Does.Not.Contain("#pragma"));
+                Assert.That(file, Does.Not.Contain("#nullable"));
+                Assert.That(file, Does.Not.Contain("// helpers").And.Not.Contain("// ctor").And.Not.Contain("// properties"));
+                Assert.That(file, Does.Not.Contain("ModelItemType").And.Not.Contain("GetModelContentType").And.Not.Contain("GetModelPropertyType"));
+                Assert.That(file, Does.Not.Match(@"\n[ \t]*\n[ \t]*\n"), "No runs of blank lines left behind.");
+                Assert.That(file, Does.Not.Contain("using System.Linq.Expressions;").And.Not.Contain("using Umbraco.Cms.Core.PublishedCache;"));
+                Assert.That(file, Does.Contain("using Umbraco.Cms.Core.Models.PublishedContent;"));
+            }
+
+            Assert.That(home, Does.Contain("\t\tpublic const string ModelTypeAlias = \"home\";\n\n\t\tprivate IPublishedValueFallback _publishedValueFallback;"));
+            Assert.That(home, Does.Contain("\t{\n\t\tpublic const string ModelTypeAlias"), "No blank line left at the top of the class.");
+            Assert.That(seo, Does.Contain("\t\tstring? MetaTitle { get; }"));
+            Assert.That(seo, Does.Contain("public static string? GetMetaTitle(ISeoMixin that,"));
+            Assert.That(seo, Does.Contain("\t[CompositionOf(typeof(SeoMixin))]\n\tpublic partial interface ISeoMixin"));
         });
     }
 
@@ -365,9 +429,13 @@ public class ImporterTests
         //------------------------------------------------------------------------------
 
         using System;
+        using System.Linq.Expressions;
         using Umbraco.Cms.Core.Models.PublishedContent;
+        using Umbraco.Cms.Core.PublishedCache;
         using Umbraco.Cms.Infrastructure.ModelsBuilder;
+        using Umbraco.Cms.Core;
         using Umbraco.Extensions;
+
 
         """;
 
@@ -378,26 +446,70 @@ public class ImporterTests
         	[PublishedModel("home")]
         	public partial class Home : PublishedContentModel, ISeoMixin
         	{
+        		// helpers
+        #pragma warning disable 0109 // new is redundant
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		public new const string ModelTypeAlias = "home";
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		public new const PublishedItemType ModelItemType = PublishedItemType.Content;
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		public new static IPublishedContentType GetModelContentType(IPublishedContentTypeCache contentTypeCache)
+        			=> PublishedModelUtility.GetModelContentType(contentTypeCache, ModelItemType, ModelTypeAlias);
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		public static IPublishedPropertyType GetModelPropertyType<TValue>(IPublishedContentTypeCache contentTypeCache, Expression<Func<Home, TValue>> selector)
+        			=> PublishedModelUtility.GetModelPropertyType(GetModelContentType(contentTypeCache), selector);
+        #pragma warning restore 0109
+
         		private IPublishedValueFallback _publishedValueFallback;
 
+        		// ctor
         		public Home(IPublishedContent content, IPublishedValueFallback publishedValueFallback)
         			: base(content, publishedValueFallback)
         		{
         			_publishedValueFallback = publishedValueFallback;
         		}
 
+        		// properties
+
+        		///<summary>
+        		/// Heading
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("heading")]
         		public virtual string Heading => this.Value<string>(_publishedValueFallback, "heading");
 
+        		///<summary>
+        		/// Intro text: Shown under the heading
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("intro")]
         		public virtual string Intro => this.Value<string>(_publishedValueFallback, "intro");
 
+        		///<summary>
+        		/// Legacy note
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("legacyNote")]
         		public virtual string LegacyNote => this.Value<string>(_publishedValueFallback, "legacyNote");
 
+        		///<summary>
+        		/// Meta Title
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("metaTitle")]
         		public virtual string MetaTitle => global::Umbraco.Cms.Web.Common.PublishedModels.SeoMixin.GetMetaTitle(this, _publishedValueFallback);
 
+        		///<summary>
+        		/// No index
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("noIndex")]
         		public virtual string NoIndex => this.Value<string>(_publishedValueFallback, "noIndex");
         	}
@@ -411,23 +523,54 @@ public class ImporterTests
         	// Mixin Content Type with alias "seoMixin"
         	public partial interface ISeoMixin : IPublishedElement
         	{
+        		/// <summary>Meta Title</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		string MetaTitle { get; }
         	}
 
+        	/// <summary>SEO Mixin</summary>
         	[PublishedModel("seoMixin")]
         	public partial class SeoMixin : PublishedElementModel, ISeoMixin
         	{
+        		// helpers
+        #pragma warning disable 0109 // new is redundant
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		public new const string ModelTypeAlias = "seoMixin";
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		public new const PublishedItemType ModelItemType = PublishedItemType.Content;
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		public new static IPublishedContentType GetModelContentType(IPublishedContentTypeCache contentTypeCache)
+        			=> PublishedModelUtility.GetModelContentType(contentTypeCache, ModelItemType, ModelTypeAlias);
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		public static IPublishedPropertyType GetModelPropertyType<TValue>(IPublishedContentTypeCache contentTypeCache, Expression<Func<SeoMixin, TValue>> selector)
+        			=> PublishedModelUtility.GetModelPropertyType(GetModelContentType(contentTypeCache), selector);
+        #pragma warning restore 0109
+
         		private IPublishedValueFallback _publishedValueFallback;
 
+        		// ctor
         		public SeoMixin(IPublishedElement content, IPublishedValueFallback publishedValueFallback)
         			: base(content, publishedValueFallback)
         		{
         			_publishedValueFallback = publishedValueFallback;
         		}
 
+        		// properties
+
+        		///<summary>
+        		/// Meta Title
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("metaTitle")]
         		public virtual string MetaTitle => GetMetaTitle(this, _publishedValueFallback);
 
+        		/// <summary>Static getter for Meta Title</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		public static string GetMetaTitle(ISeoMixin that, IPublishedValueFallback publishedValueFallback) => that.Value<string>(publishedValueFallback, "metaTitle");
         	}
         }
@@ -448,6 +591,7 @@ public class ImporterTests
         			_publishedValueFallback = publishedValueFallback;
         		}
 
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
         		[ImplementPropertyType("body")]
         		public virtual string Body => this.Value<string>(_publishedValueFallback, "body");
         	}
@@ -458,15 +602,89 @@ public class ImporterTests
     private static readonly string ImageModel = (Header + """
         namespace Umbraco.Cms.Web.Common.PublishedModels
         {
+        	/// <summary>Image</summary>
         	[PublishedModel("Image")]
         	public partial class Image : PublishedContentModel
         	{
+        		// helpers
+        #pragma warning disable 0109 // new is redundant
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		public new const string ModelTypeAlias = "Image";
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		public new const PublishedItemType ModelItemType = PublishedItemType.Media;
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		public new static IPublishedContentType GetModelContentType(IPublishedContentTypeCache contentTypeCache)
+        			=> PublishedModelUtility.GetModelContentType(contentTypeCache, ModelItemType, ModelTypeAlias);
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[return: global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		public static IPublishedPropertyType GetModelPropertyType<TValue>(IPublishedContentTypeCache contentTypeCache, Expression<Func<Image, TValue>> selector)
+        			=> PublishedModelUtility.GetModelPropertyType(GetModelContentType(contentTypeCache), selector);
+        #pragma warning restore 0109
+
+        		private IPublishedValueFallback _publishedValueFallback;
+
+        		// ctor
         		public Image(IPublishedContent content, IPublishedValueFallback publishedValueFallback)
         			: base(content, publishedValueFallback)
         		{
+        			_publishedValueFallback = publishedValueFallback;
         		}
+
+        		// properties
+
+        		///<summary>
+        		/// Size: in bytes
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[ImplementPropertyType("umbracoBytes")]
+        		public virtual long UmbracoBytes => this.Value<long>(_publishedValueFallback, "umbracoBytes");
+
+        		///<summary>
+        		/// Image
+        		///</summary>
+        		[global::System.CodeDom.Compiler.GeneratedCodeAttribute("Umbraco.ModelsBuilder.Embedded", "17.8.1+89c87c2")]
+        		[global::System.Diagnostics.CodeAnalysis.MaybeNull]
+        		[ImplementPropertyType("umbracoFile")]
+        		public virtual global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue UmbracoFile => this.Value<global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue>(_publishedValueFallback, "umbracoFile");
         	}
         }
 
         """).ReplaceLineEndings("\n");
+
+    // ImageModel after the importer: no ModelsBuilder tooling output, no uCodeFirst attributes (no uSync content type).
+    private static readonly string ExpectedImage = """
+        // Imported by uCodeFirst.Importer from ModelsBuilder output (Image.generated.cs).
+        // No uSync content type behind it (media/member type), so it has no uCodeFirst attributes. Edit it by hand.
+
+        using System;
+        using Umbraco.Cms.Core.Models.PublishedContent;
+        using Umbraco.Cms.Infrastructure.ModelsBuilder;
+        using Umbraco.Cms.Core;
+        using Umbraco.Extensions;
+
+        namespace Umbraco.Cms.Web.Common.PublishedModels
+        {
+        	[PublishedModel("Image")]
+        	public partial class Image : PublishedContentModel
+        	{
+        		public const string ModelTypeAlias = "Image";
+
+        		private IPublishedValueFallback _publishedValueFallback;
+
+        		public Image(IPublishedContent content, IPublishedValueFallback publishedValueFallback)
+        			: base(content, publishedValueFallback)
+        		{
+        			_publishedValueFallback = publishedValueFallback;
+        		}
+
+        		[ImplementPropertyType("umbracoBytes")]
+        		public virtual long UmbracoBytes => this.Value<long>(_publishedValueFallback, "umbracoBytes");
+
+        		[ImplementPropertyType("umbracoFile")]
+        		public virtual global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue? UmbracoFile => this.Value<global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue>(_publishedValueFallback, "umbracoFile");
+        	}
+        }
+
+        """.ReplaceLineEndings("\n");
 }

@@ -25,6 +25,12 @@ internal static class USyncReader
                 SourceFile: x.File)).ToList()
             : [];
 
+    /// <summary>The aliases of the items in a uSync folder (e.g. <c>MediaTypes</c>); empty when the export doesn't have it.</summary>
+    public static ISet<string> ReadAliases(string folder, string rootName) =>
+        Directory.Exists(folder)
+            ? Load(folder, rootName).Select(x => Attr(x.Root, "Alias")).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
     private static IEnumerable<(XElement Root, string File)> Load(string folder, string rootName)
     {
         if (!Directory.Exists(folder))

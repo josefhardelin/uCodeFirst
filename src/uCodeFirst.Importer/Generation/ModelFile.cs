@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace uCodeFirst.Importer.Generation;
 
@@ -48,6 +49,42 @@ internal sealed class ModelFile
     }
 
     public static ModelFile Parse(string text, string path = "Model.generated.cs") => new(path, text, hasBom: false);
+
+    /// <summary>
+    /// Moves code from namespace <paramref name="from"/> to <paramref name="to"/>: the namespace declaration, usings of
+    /// it, and every name qualified with it (ModelsBuilder writes <c>global::Umbraco.Cms.Web.Common.PublishedModels.X</c>).
+    /// </summary>
+    public static string WithNamespace(string text, string from, string to)
+    {
+        if (from == to)
+            return text;
+
+        var root = CSharpSyntaxTree.ParseText(text).GetCompilationUnitRoot();
+        var changes = new List<TextChange>();
+        foreach (var node in root.DescendantNodes().OfType<ExpressionSyntax>())
+        {
+            var name = node.ToString();
+            var prefix = name.StartsWith("global::", StringComparison.Ordinal) ? "global::" : "";
+            if (name[prefix.Length..] != from)
+                continue;
+
+            var isNamespaceReference = node.Parent switch
+            {
+                BaseNamespaceDeclarationSyntax ns => ns.Name == node,
+                UsingDirectiveSyntax u => u.Name == node,
+                QualifiedNameSyntax q => q.Left == node,
+                MemberAccessExpressionSyntax m => m.Expression == node,
+                _ => false,
+            };
+            if (isNamespaceReference)
+                changes.Add(new TextChange(node.Span, prefix + to));
+        }
+
+        return changes.Count == 0 ? text : SourceText.From(text).WithChanges(changes).ToString();
+    }
+
+    /// <summary>The same file with different text (e.g. after <see cref="ModelsBuilderCleanup"/>), re-parsed.</summary>
+    public ModelFile WithText(string text) => new(Path, text, HasBom);
 
     /// <summary>The first string argument of the named attribute (<c>[PublishedModel("article")]</c> → "article").</summary>
     public static string? AttributeArgument(SyntaxList<AttributeListSyntax> lists, string attributeName) =>

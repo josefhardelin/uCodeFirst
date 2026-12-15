@@ -7,16 +7,21 @@ namespace uCodeFirst.Importer;
 /// <param name="USyncFolder">The uSync export: the folder holding <c>ContentTypes/</c> and <c>DataTypes/</c> (or its parent, e.g. <c>uSync/</c> with a <c>v17/</c> inside).</param>
 /// <param name="ModelsFolder">ModelsBuilder's output folder (<c>SourceCodeManual</c>/<c>SourceCodeAuto</c> mode), e.g. <c>umbraco/models</c>.</param>
 /// <param name="OutputFolder">Where to write <c>Models/</c> and <c>DataTypes/</c>.</param>
-/// <param name="DataTypesNamespace">Namespace for the generated data types; defaults to the models' namespace + ".DataTypes".</param>
+/// <param name="DataTypesNamespace">Namespace for the generated data types; defaults to the base namespace + ".DataTypes", else the models' namespace + ".DataTypes".</param>
 /// <param name="Overwrite">Allow writing into an output folder that already has files in it.</param>
-/// <param name="DictionaryNamespace">Namespace for the generated dictionary keys class; defaults to the models' namespace (usually already imported in views).</param>
+/// <param name="DictionaryNamespace">Namespace for the generated dictionary keys class; defaults to the base namespace + ".Dictionary", else the models' namespace (usually already imported in views).</param>
+/// <param name="BaseNamespace">Base namespace for everything written: models go in <c>.Models</c>, data types in <c>.DataTypes</c>
+/// and dictionary keys in <c>.Dictionary</c> under it, unless their own namespace is given.</param>
+/// <param name="ModelsNamespace">Namespace to move the models to; defaults to <c>BaseNamespace.Models</c>, else ModelsBuilder's.</param>
 internal sealed record ImportOptions(
     string USyncFolder,
     string ModelsFolder,
     string OutputFolder,
     string? DataTypesNamespace = null,
     bool Overwrite = false,
-    string? DictionaryNamespace = null);
+    string? DictionaryNamespace = null,
+    string? BaseNamespace = null,
+    string? ModelsNamespace = null);
 
 internal sealed record ImportResult(
     string OutputFolder,
@@ -28,14 +33,15 @@ internal sealed record ImportResult(
     int Properties,
     IReadOnlyList<GeneratedDataType> DataTypes,
     IReadOnlyList<string> ModelFilesWritten,
-    IReadOnlyList<string> CopiedVerbatim,
+    IReadOnlyList<string> OtherModels,
     IReadOnlyList<string> ContentTypesWithoutModel,
     IReadOnlyList<string> StaleFiles,
     IReadOnlyList<string> Warnings);
 
 /// <summary>
 /// Converts a uSync + ModelsBuilder site to uCodeFirst models. The ModelsBuilder files are kept as they are —
-/// same namespace, class names, return types and getters — with uCodeFirst attributes added from uSync; the data
+/// same class names and getters (and namespace, unless one is given), minus ModelsBuilder's tooling noise (<see cref="ModelsBuilderCleanup"/>) —
+/// with uCodeFirst attributes added from uSync, sorted into Pages/, Elements/ and Compositions/ folders; the data
 /// types the content types use are generated alongside, keyed by their existing GUIDs. Media/member models (and any
 /// other file with no uSync content type behind it) are copied verbatim. Dictionary items become one
 /// <c>[DictionaryItem]</c> keys class (keys and hierarchy; translations stay in the backoffice).
@@ -51,18 +57,22 @@ internal static class Importer
 
         if (!Directory.Exists(options.ModelsFolder))
             throw new DirectoryNotFoundException($"Models folder not found: {options.ModelsFolder}");
-        var modelFiles = Directory.EnumerateFiles(options.ModelsFolder, "*.cs", SearchOption.TopDirectoryOnly)
+        var contentTypesByAlias = contentTypes.ToDictionary(c => c.Alias, StringComparer.OrdinalIgnoreCase);
+        var loaded = Directory.EnumerateFiles(options.ModelsFolder, "*.cs", SearchOption.TopDirectoryOnly)
             .Order(StringComparer.Ordinal)
             .Select(ModelFile.Load)
             .ToList();
+        var modelClassNames = loaded.SelectMany(f => f.Models.Select(m => m.Name)).ToHashSet(StringComparer.Ordinal);
+        var modelFiles = loaded.Select(f => f.WithText(ModelsBuilderCleanup.Clean(f.Text, modelClassNames))).ToList();
 
-        var contentTypesByAlias = contentTypes.ToDictionary(c => c.Alias, StringComparer.OrdinalIgnoreCase);
         var models = modelFiles.SelectMany(f => f.Models.Select(m => (File: f, Model: m)))
             .Where(x => contentTypesByAlias.ContainsKey(x.Model.Alias))
             .ToList();
 
-        var modelsNamespace = models.Select(x => x.File.Namespace).FirstOrDefault(n => n is not null) ?? "Umbraco.Cms.Web.Common.PublishedModels";
-        var dataTypesNamespace = options.DataTypesNamespace ?? modelsNamespace + ".DataTypes";
+        var sourceNamespace = models.Select(x => x.File.Namespace).FirstOrDefault(n => n is not null) ?? "Umbraco.Cms.Web.Common.PublishedModels";
+        var modelsNamespace = options.ModelsNamespace ?? (options.BaseNamespace is { } @base ? @base + ".Models" : sourceNamespace);
+        var dataTypesNamespace = options.DataTypesNamespace ?? (options.BaseNamespace ?? modelsNamespace) + ".DataTypes";
+        var dictionaryNamespace = options.DictionaryNamespace ?? (options.BaseNamespace is { } baseNamespace ? baseNamespace + ".Dictionary" : modelsNamespace);
 
         var usedDataTypeKeys = models
             .SelectMany(x => contentTypesByAlias[x.Model.Alias].Properties)
@@ -90,8 +100,10 @@ internal static class Importer
         if (existingFiles.Count > 0 && !options.Overwrite)
             throw new InvalidOperationException($"Output folder '{output}' isn't empty. Pass --overwrite to write into it anyway.");
 
-        Directory.CreateDirectory(modelsOutput);
         Directory.CreateDirectory(dataTypesOutput);
+        var composedAliases = contentTypes.SelectMany(c => c.Compositions).Select(c => c.Alias).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var mediaTypeAliases = USyncReader.ReadAliases(Path.Combine(uSyncFolder, "MediaTypes"), "MediaType");
+        var memberTypeAliases = USyncReader.ReadAliases(Path.Combine(uSyncFolder, "MemberTypes"), "MemberType");
         var written = new HashSet<string>();
 
         var rewriter = new ModelFileRewriter(context);
@@ -99,11 +111,17 @@ internal static class Importer
         var copied = new List<string>();
         foreach (var file in modelFiles)
         {
-            var imported = file.Models.Any(m => contentTypesByAlias.ContainsKey(m.Alias));
-            var target = Path.Combine(modelsOutput, imported ? file.OutputFileName : Path.GetFileName(file.Path));
-            Write(target, imported ? rewriter.Rewrite(file) : file.Text, file.HasBom);
+            var imported = IsImported(file, contentTypesByAlias);
+            var folder = imported
+                ? ModelFolder(file.Models.First(m => contentTypesByAlias.ContainsKey(m.Alias)), contentTypesByAlias, composedAliases, context.CompositionFaceByClass)
+                : file.Models.Any(m => mediaTypeAliases.Contains(m.Alias)) ? "Media"
+                : file.Models.Any(m => memberTypeAliases.Contains(m.Alias)) ? "Members"
+                : "";
+            var target = Path.Combine(Directory.CreateDirectory(Path.Combine(modelsOutput, folder)).FullName, file.OutputFileName);
+            var text = imported ? rewriter.Rewrite(file) : CopiedHeader(file) + file.Text;
+            Write(target, ModelFile.WithNamespace(text, sourceNamespace, modelsNamespace), file.HasBom);
             written.Add(target);
-            (imported ? modelFilesWritten : copied).Add(Path.GetFileName(target));
+            (imported ? modelFilesWritten : copied).Add(Path.GetRelativePath(modelsOutput, target).Replace('\\', '/'));
         }
 
         foreach (var dataType in generatedDataTypes)
@@ -113,7 +131,7 @@ internal static class Importer
             written.Add(target);
         }
 
-        var dictionaryCode = new DictionaryGenerator(options.DictionaryNamespace ?? modelsNamespace, newLine: modelFiles.FirstOrDefault()?.NewLine ?? "\n")
+        var dictionaryCode = new DictionaryGenerator(dictionaryNamespace, newLine: modelFiles.FirstOrDefault()?.NewLine ?? "\n")
             .Generate(dictionaryItems, context.Warnings);
         if (dictionaryCode is not null)
         {
@@ -133,11 +151,26 @@ internal static class Importer
             Properties: importedTypes.Sum(c => c.Properties.Count),
             DataTypes: generatedDataTypes,
             ModelFilesWritten: modelFilesWritten,
-            CopiedVerbatim: copied,
+            OtherModels: copied,
             ContentTypesWithoutModel: contentTypes.Where(c => !context.ClassNameByAlias.ContainsKey(c.Alias)).Select(c => c.Alias).ToList(),
             StaleFiles: existingFiles.Where(f => !written.Contains(f)).Select(f => Path.GetRelativePath(output, f)).Order().ToList(),
             Warnings: context.Warnings);
     }
+
+    // ModelsBuilderCleanup removed the "<auto-generated>" header; this says where the file came from instead.
+    private static string CopiedHeader(ModelFile file) =>
+        $"// Imported by uCodeFirst.Importer from ModelsBuilder output ({Path.GetFileName(file.Path)}).{file.NewLine}" +
+        $"// No uSync content type behind it (media/member type), so it has no uCodeFirst attributes. Edit it by hand.{file.NewLine}";
+
+    private static bool IsImported(ModelFile file, IReadOnlyDictionary<string, USyncContentType> contentTypesByAlias) =>
+        file.Models.Any(m => contentTypesByAlias.ContainsKey(m.Alias));
+
+    // Models/ is split by what a type is for; the namespace stays the same in every folder.
+    private static string ModelFolder(ModelClass model, IReadOnlyDictionary<string, USyncContentType> contentTypesByAlias,
+        ISet<string> composedAliases, IReadOnlyDictionary<string, string> compositionFaceByClass) =>
+        composedAliases.Contains(model.Alias) || compositionFaceByClass.ContainsKey(model.Name) ? "Compositions"
+        : contentTypesByAlias[model.Alias].IsElement ? "Elements"
+        : "Pages";
 
     // A composition target's ModelsBuilder file holds both the model class and its "I" + class name mixin interface.
     private static Dictionary<string, string> CompositionFaces(IEnumerable<(ModelFile File, ModelClass Model)> models)

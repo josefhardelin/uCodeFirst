@@ -13,14 +13,19 @@ const string usage = """
       --out <folder>       Where to write Models/, DataTypes/ and Dictionary/
 
     Options:
-      --datatypes-namespace <ns>   Namespace for generated data types (default: <models namespace>.DataTypes)
-      --dictionary-namespace <ns>  Namespace for the generated DictionaryKeys class (default: <models namespace>)
+      --namespace <ns>             Base namespace for everything written (e.g. MySite.CodeFirst): models in <ns>.Models,
+                                   data types in <ns>.DataTypes, dictionary keys in <ns>.Dictionary
+      --models-namespace <ns>      Namespace for the models (default: <ns>.Models, or ModelsBuilder's without --namespace)
+      --datatypes-namespace <ns>   Namespace for generated data types
+                                   (default: <ns>.DataTypes, or <models namespace>.DataTypes without --namespace)
+      --dictionary-namespace <ns>  Namespace for the generated DictionaryKeys class
+                                   (default: <ns>.Dictionary, or <models namespace> without --namespace)
       --overwrite                  Write into a non-empty --out folder (files are overwritten, never deleted)
       --verify                     Afterwards, compile the output, run uCodeFirst's scanner and pre-flight validation
                                    on it, and compare the result with uSync (exit code 3 if anything differs)
     """;
 
-string? uSync = null, models = null, output = null, dataTypesNamespace = null, dictionaryNamespace = null;
+string? uSync = null, models = null, output = null, dataTypesNamespace = null, dictionaryNamespace = null, baseNamespace = null, modelsNamespace = null;
 var overwrite = false;
 var verify = false;
 
@@ -33,6 +38,8 @@ for (var i = 0; i < args.Length; i++)
         case "--usync": uSync = Next(); break;
         case "--models": models = Next(); break;
         case "--out": output = Next(); break;
+        case "--namespace": baseNamespace = Next(); break;
+        case "--models-namespace": modelsNamespace = Next(); break;
         case "--datatypes-namespace": dataTypesNamespace = Next(); break;
         case "--dictionary-namespace": dictionaryNamespace = Next(); break;
         case "--overwrite": overwrite = true; break;
@@ -55,7 +62,7 @@ if (uSync is null || models is null || output is null)
 ImportResult result;
 try
 {
-    result = Importer.Run(new ImportOptions(uSync, models, output, dataTypesNamespace, overwrite, dictionaryNamespace));
+    result = Importer.Run(new ImportOptions(uSync, models, output, dataTypesNamespace, overwrite, dictionaryNamespace, baseNamespace, modelsNamespace));
 }
 catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException)
 {
@@ -64,7 +71,7 @@ catch (Exception ex) when (ex is IOException or InvalidOperationException or Inv
 }
 
 Console.WriteLine($"Imported {result.DocumentTypes} document types and {result.ElementTypes} element types ({result.Properties} properties) into {Path.GetFullPath(output)}:");
-Console.WriteLine($"  Models/     {result.ModelFilesWritten.Count} model files with attributes added, {result.CopiedVerbatim.Count} copied verbatim (media/member/other models)");
+Console.WriteLine($"  Models/     {result.ModelFilesWritten.Count} model files with attributes added (Pages/, Elements/, Compositions/), {result.OtherModels.Count} without attributes (Media/, Members/, other models)");
 Console.WriteLine($"  DataTypes/  {result.DataTypes.Count} data types — {result.DataTypes.Count(d => d.TypedBase is not null)} on a typed base, {result.DataTypes.Count(d => d.TypedBase is null)} pass-through");
 if (result.USyncDictionaryItems.Count > 0)
     Console.WriteLine($"  Dictionary/ DictionaryKeys.cs — {result.USyncDictionaryItems.Count} dictionary items (keys and hierarchy; translations stay in the backoffice)");
@@ -110,6 +117,8 @@ Console.WriteLine($"""
 
     Next steps:
       1. Replace the site's ModelsBuilder output with Models/ and add DataTypes/ and Dictionary/ to the project.
+         The models use nullable annotations (string?), so the site's .csproj needs <Nullable>enable</Nullable>.
+         If the models' namespace changed, update the @using in Views/_ViewImports.cshtml (and any other code using it).
       2. Turn ModelsBuilder off (Umbraco:CMS:ModelsBuilder:ModelsMode = "Nothing").
       3. Set uCodeFirst:Enabled to false everywhere except development (see the README).
       4. Build, start against a copy of the database, and check the uCodeFirst dry-run plan is empty.
