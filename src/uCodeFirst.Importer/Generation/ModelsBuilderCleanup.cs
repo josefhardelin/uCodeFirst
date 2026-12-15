@@ -13,7 +13,8 @@ namespace uCodeFirst.Importer.Generation;
 /// attributes carry those now), its <c>// helpers</c>-style section comments, and the <c>ModelItemType</c>,
 /// <c>GetModelContentType</c> and <c>GetModelPropertyType</c> helpers. <c>ModelTypeAlias</c> stays (sites use it), as a
 /// plain const, and the usings only those helpers needed go too. <c>[MaybeNull] string</c> becomes <c>string?</c>, so the file compiles warning-free with nullable enabled.
-/// Everything else is left as it was.
+/// <c>partial</c> (there for extending the generated class in another file) and <c>virtual</c> on properties (for
+/// mocking) go too; a site that relies on either adds it back where it does. Everything else is left as it was.
 /// </summary>
 internal static partial class ModelsBuilderCleanup
 {
@@ -45,6 +46,7 @@ internal static partial class ModelsBuilderCleanup
         foreach (var type in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
         {
             removals.AddRange(NoiseTrivia(type));
+            edits.AddRange(RemoveModifier(type.Modifiers, SyntaxKind.PartialKeyword));
             var hidesBaseModel = type.BaseList?.Types.FirstOrDefault() is { } first
                 && modelTypeNames.Contains(ModelFile.SimpleName(first.Type));
 
@@ -80,9 +82,11 @@ internal static partial class ModelsBuilderCleanup
                 if (maybeNull && memberType is not null and not NullableTypeSyntax)
                     edits.Add(new TextChange(new TextSpan(memberType.Span.End, 0), "?"));
 
-                if (name == "ModelTypeAlias" && !hidesBaseModel
-                    && member.Modifiers.FirstOrDefault(m => m.IsKind(SyntaxKind.NewKeyword)) is { RawKind: not 0 } newKeyword)
-                    edits.Add(new TextChange(TextSpan.FromBounds(newKeyword.SpanStart, newKeyword.FullSpan.End), ""));
+                if (name == "ModelTypeAlias" && !hidesBaseModel)
+                    edits.AddRange(RemoveModifier(member.Modifiers, SyntaxKind.NewKeyword));
+
+                if (member is PropertyDeclarationSyntax)
+                    edits.AddRange(RemoveModifier(member.Modifiers, SyntaxKind.VirtualKeyword));
             }
         }
 
@@ -105,6 +109,9 @@ internal static partial class ModelsBuilderCleanup
         var cleaned = source.WithChanges(changes.OrderBy(c => c.Span.Start)).ToString();
         return CollapseBlankLines(cleaned, text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n");
     }
+
+    private static IEnumerable<TextChange> RemoveModifier(SyntaxTokenList modifiers, SyntaxKind kind) =>
+        modifiers.Where(m => m.IsKind(kind)).Select(m => new TextChange(TextSpan.FromBounds(m.SpanStart, m.FullSpan.End), ""));
 
     private static string? MemberName(MemberDeclarationSyntax member) => member switch
     {

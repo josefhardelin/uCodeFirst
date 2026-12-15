@@ -119,6 +119,7 @@ internal static class Importer
         var rewriter = new ModelFileRewriter(context);
         var modelFilesWritten = new List<string>();
         var copied = new List<string>();
+        var modelOutputs = new List<(string Target, string Text, bool Bom)>();
         foreach (var file in modelFiles)
         {
             var imported = IsImported(file, contentTypesByAlias);
@@ -129,9 +130,21 @@ internal static class Importer
                 : "";
             var target = Path.Combine(Directory.CreateDirectory(Path.Combine(modelsOutput, folder)).FullName, file.OutputFileName);
             var text = imported ? rewriter.Rewrite(file) : CopiedHeader(file) + file.Text;
-            Write(target, ModelFile.WithNamespace(text, sourceNamespace, modelsNamespace), file.HasBom);
-            written.Add(target);
+            modelOutputs.Add((target, ModelFile.WithNamespace(text, sourceNamespace, modelsNamespace), file.HasBom));
             (imported ? modelFilesWritten : copied).Add(Path.GetRelativePath(modelsOutput, target).Replace('\\', '/'));
+        }
+
+        var dictionaryCode = new DictionaryGenerator(dictionaryNamespace, newLine: modelFiles.FirstOrDefault()?.NewLine ?? "\n")
+            .Generate(dictionaryItems, context.Warnings);
+
+        // Last, so names are shortened against the final namespaces and usings.
+        var simplified = TypeNameSimplifier.Simplify(
+            modelOutputs.Select(m => m.Text).ToList(),
+            generatedDataTypes.Select(d => d.Code).Append(dictionaryCode ?? "").Append(generatedTemplates?.Code ?? ""));
+        foreach (var ((target, _, bom), text) in modelOutputs.Zip(simplified))
+        {
+            Write(target, text, bom);
+            written.Add(target);
         }
 
         foreach (var dataType in generatedDataTypes)
@@ -140,9 +153,6 @@ internal static class Importer
             Write(target, dataType.Code, bom: false);
             written.Add(target);
         }
-
-        var dictionaryCode = new DictionaryGenerator(dictionaryNamespace, newLine: modelFiles.FirstOrDefault()?.NewLine ?? "\n")
-            .Generate(dictionaryItems, context.Warnings);
         if (dictionaryCode is not null)
         {
             var target = Path.Combine(Directory.CreateDirectory(Path.Combine(output, "Dictionary")).FullName, "DictionaryKeys.cs");

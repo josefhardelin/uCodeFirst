@@ -117,7 +117,7 @@ public class ImporterTests
         Assert.Multiple(() =>
         {
             Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("namespace Acme.CodeFirst.Models\n"));
-            Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("global::Acme.CodeFirst.Models.SeoMixin.GetMetaTitle("), "ModelsBuilder's fully qualified references move too.");
+            Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("=> SeoMixin.GetMetaTitle(this"), "ModelsBuilder's fully qualified references move too, and lose the qualifier.");
             Assert.That(Read("Models/Pages/Home.cs"), Does.Contain("using Acme.CodeFirst.DataTypes;"));
             Assert.That(Read("Models/Media/Image.cs"), Is.EqualTo(ExpectedImage.Replace("Umbraco.Cms.Web.Common.PublishedModels", "Acme.CodeFirst.Models")));
             Assert.That(Directory.EnumerateFiles(Path.Combine(Output, "DataTypes")).Select(File.ReadAllText),
@@ -229,8 +229,8 @@ public class ImporterTests
             Assert.That(home, Does.Contain("[Group(Groups.None, SortOrder: 2)]"));
             Assert.That(home, Does.Contain("using uCodeFirst;"));
             Assert.That(home, Does.Contain("[PropertyGroup(\"Meta\", SortOrder = 3, IsGroup = true)]"));
-            Assert.That(home, Does.Contain("public virtual string? Heading => this.Value<string>(_publishedValueFallback, \"heading\");"));
-            Assert.That(Read("Models/Compositions/SeoMixin.cs"), Does.Contain("[CompositionOf(typeof(SeoMixin))]\n\tpublic partial interface ISeoMixin"));
+            Assert.That(home, Does.Contain("public string? Heading => this.Value<string>(_publishedValueFallback, \"heading\");"));
+            Assert.That(Read("Models/Compositions/SeoMixin.cs"), Does.Contain("[CompositionOf(typeof(SeoMixin))]\n\tpublic interface ISeoMixin"));
         });
     }
 
@@ -254,13 +254,15 @@ public class ImporterTests
                 Assert.That(file, Does.Not.Match(@"\n[ \t]*\n[ \t]*\n"), "No runs of blank lines left behind.");
                 Assert.That(file, Does.Not.Contain("using System.Linq.Expressions;").And.Not.Contain("using Umbraco.Cms.Core.PublishedCache;"));
                 Assert.That(file, Does.Contain("using Umbraco.Cms.Core.Models.PublishedContent;"));
+                Assert.That(file, Does.Not.Contain("partial ").And.Not.Contain("virtual "));
+                Assert.That(file, Does.Not.Contain("global::"));
             }
 
             Assert.That(home, Does.Contain("\t\tpublic const string ModelTypeAlias = \"home\";\n\n\t\tprivate IPublishedValueFallback _publishedValueFallback;"));
             Assert.That(home, Does.Contain("\t{\n\t\tpublic const string ModelTypeAlias"), "No blank line left at the top of the class.");
             Assert.That(seo, Does.Contain("\t\tstring? MetaTitle { get; }"));
             Assert.That(seo, Does.Contain("public static string? GetMetaTitle(ISeoMixin that,"));
-            Assert.That(seo, Does.Contain("\t[CompositionOf(typeof(SeoMixin))]\n\tpublic partial interface ISeoMixin"));
+            Assert.That(seo, Does.Contain("\t[CompositionOf(typeof(SeoMixin))]\n\tpublic interface ISeoMixin"));
         });
     }
 
@@ -714,7 +716,7 @@ public class ImporterTests
         namespace Umbraco.Cms.Web.Common.PublishedModels
         {
         	[PublishedModel("Image")]
-        	public partial class Image : PublishedContentModel
+        	public class Image : PublishedContentModel
         	{
         		public const string ModelTypeAlias = "Image";
 
@@ -727,10 +729,10 @@ public class ImporterTests
         		}
 
         		[ImplementPropertyType("umbracoBytes")]
-        		public virtual long UmbracoBytes => this.Value<long>(_publishedValueFallback, "umbracoBytes");
+        		public long UmbracoBytes => this.Value<long>(_publishedValueFallback, "umbracoBytes");
 
         		[ImplementPropertyType("umbracoFile")]
-        		public virtual global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue? UmbracoFile => this.Value<global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue>(_publishedValueFallback, "umbracoFile");
+        		public global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue? UmbracoFile => this.Value<global::Umbraco.Cms.Core.PropertyEditors.ValueConverters.ImageCropperValue>(_publishedValueFallback, "umbracoFile");
         	}
         }
 

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using uCodeFirst.Discovery;
+using uCodeFirst.Importer.Generation;
 using uCodeFirst.Importer.USync;
 using uCodeFirst.Sync;
 using uCodeFirst.Validation;
@@ -179,21 +180,10 @@ internal static class RoundTripVerifier
             .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parseOptions, path))
             .ToList();
 
-        // A framework-dependent app's trusted platform assemblies are the framework plus everything in its deps.json —
-        // which, through uCodeFirst, includes the Umbraco assemblies the models compile against. A host with other
-        // deps (a test runner) may lack those, so whatever sits next to uCodeFirst.dll is added too.
-        var uCodeFirstFolder = Path.GetDirectoryName(typeof(DocumentTypeScanner).Assembly.Location)!;
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-            .Split(Path.PathSeparator)
-            .Concat(Directory.EnumerateFiles(uCodeFirstFolder, "*.dll"))
-            .Where(IsManagedAssembly)
-            .DistinctBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-            .Select(path => MetadataReference.CreateFromFile(path));
-
         var compilation = CSharpCompilation.Create(
             "uCodeFirst.ImportVerification",
             trees,
-            references,
+            CompilationReferences.All,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         using var stream = new MemoryStream();
@@ -215,20 +205,6 @@ internal static class RoundTripVerifier
 
         stream.Position = 0;
         return loadContext.LoadFromStream(stream);
-    }
-
-    private static bool IsManagedAssembly(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            using var reader = new System.Reflection.PortableExecutable.PEReader(stream);
-            return reader.HasMetadata;
-        }
-        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 
     private static void CompareType(
