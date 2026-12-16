@@ -79,7 +79,11 @@ internal static class Importer
             .SelectMany(x => contentTypesByAlias[x.Model.Alias].Properties)
             .Select(p => p.DataTypeKey)
             .ToHashSet();
-        var generatedDataTypes = new DataTypeGenerator(dataTypesNamespace, modelFiles.FirstOrDefault()?.NewLine ?? "\n")
+        // What a typed Block List/Grid's typeof(...) points at: the element type's model, in the namespace it's written to.
+        var elementClasses = new Dictionary<Guid, string>();
+        foreach (var (file, model) in models.Where(x => contentTypesByAlias[x.Model.Alias].IsElement))
+            elementClasses.TryAdd(contentTypesByAlias[model.Alias].Key, (file.Namespace is null || file.Namespace == sourceNamespace ? modelsNamespace : file.Namespace) + "." + model.Name);
+        var generatedDataTypes = new DataTypeGenerator(dataTypesNamespace, modelFiles.FirstOrDefault()?.NewLine ?? "\n", elementClasses)
             .Generate(dataTypes.Where(d => usedDataTypeKeys.Contains(d.Key)));
 
         var newLine = modelFiles.FirstOrDefault()?.NewLine ?? "\n";
@@ -140,14 +144,15 @@ internal static class Importer
 
         // Last, so names are shortened against the final namespaces and usings.
         var simplified = TypeNameSimplifier.Simplify(
-            modelOutputs.Select(m => m.Text).ToList(),
-            generatedDataTypes.Select(d => d.Code).Append(dictionaryCode ?? "").Append(generatedTemplates?.Code ?? ""));
+            modelOutputs.Select(m => m.Text).Concat(generatedDataTypes.Select(d => d.Code)).ToList(),
+            [dictionaryCode ?? "", generatedTemplates?.Code ?? ""]);
         foreach (var ((target, _, bom), text) in modelOutputs.Zip(simplified))
         {
             Write(target, text, bom);
             written.Add(target);
         }
 
+        generatedDataTypes = generatedDataTypes.Zip(simplified.Skip(modelOutputs.Count), (d, code) => d with { Code = code }).ToList();
         foreach (var dataType in generatedDataTypes)
         {
             var target = Path.Combine(dataTypesOutput, dataType.ClassName + ".cs");

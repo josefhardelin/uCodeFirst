@@ -1,5 +1,3 @@
-using System.Reflection;
-using uCodeFirst.Attributes;
 using uCodeFirst.DataTypes;
 using uCodeFirst.Sync;
 using Umbraco.Cms.Core.Models;
@@ -10,74 +8,42 @@ namespace uCodeFirst.DataTypes.Bases;
 /// Base for property editors backed by Umbraco's "Block List" (<c>Umbraco.BlockList</c>) editor.
 /// Unlike most other data types, subclass this directly on a per-property basis (no shared concrete
 /// wrapper) since <see cref="Blocks"/> is specific to each property's content model — see
-/// <see cref="BlockDefinition"/>.
+/// <see cref="BlockDefinition"/>. A setting left null isn't written to the configuration, so Umbraco's default
+/// applies.
 /// </summary>
 public abstract class BlockListDataType : DataTypeBase
 {
     /// <summary>The block types available to editors, each pointing at an element type via <see cref="BlockDefinition.ContentType"/>.</summary>
+    [ConfigKey("blocks")]
     public virtual BlockDefinition[] Blocks { get; } = [];
 
-    // Amount
-    /// <summary>Minimum number of blocks required. Zero means no minimum.</summary>
-    public virtual int MinAmount { get; } = 0;
-    /// <summary>Maximum number of blocks allowed. Zero means unlimited.</summary>
-    public virtual int MaxAmount { get; } = 0;
+    /// <summary>How many blocks the property must or may hold. <c>new()</c> is written as an empty range (no limit).</summary>
+    [ConfigKey("validationLimit")]
+    public virtual BlockAmount? Amount { get; } = null;
 
     // Editing modes
     /// <summary>Whether block content updates live as the editor types, without an explicit save step.</summary>
-    public virtual bool LiveEditingMode { get; } = false;
+    [ConfigKey("useLiveEditing")]
+    public virtual bool? LiveEditingMode { get; } = null;
     /// <summary>Whether blocks are edited inline in the list rather than in an overlay.</summary>
-    public virtual bool InlineEditingMode { get; } = false;
+    [ConfigKey("useInlineEditingAsDefault")]
+    public virtual bool? InlineEditingMode { get; } = null;
     /// <summary>When exactly one block type is configured, whether to skip the block-type picker and go straight to editing.</summary>
-    public virtual bool UseSingleBlockMode { get; } = false;
+    [ConfigKey("useSingleBlockMode")]
+    public virtual bool? UseSingleBlockMode { get; } = null;
 
     // Editor appearance
     /// <summary>Maximum width of the property editor, e.g. "800px". Null uses Umbraco's default.</summary>
+    [ConfigKey("maxPropertyWidth")]
     public virtual string? EditorWidth { get; } = null;
+    /// <summary>Size of the overlay blocks are created in. Null lets Umbraco pick.</summary>
+    [ConfigKey("createModalSize")]
+    public virtual OverlaySize? CreateModalSize { get; } = null;
 
     /// <inheritdoc/>
     public override EditorRecipe BuildRecipe(Guid key, string name)
     {
-        var blocks = Blocks.Select(BuildBlockConfig).Cast<object>().ToList();
-
-        IDictionary<string, object> config = new Dictionary<string, object> { ["blocks"] = blocks };
-
-        if (MinAmount > 0 || MaxAmount > 0)
-            config["validationLimit"] = new Dictionary<string, object?>
-            {
-                ["min"] = MinAmount > 0 ? MinAmount : null,
-                ["max"] = MaxAmount > 0 ? MaxAmount : null
-            };
-
-        if (LiveEditingMode) config["liveEditingMode"] = true;
-        if (InlineEditingMode) config["inlineEditingMode"] = true;
-        if (UseSingleBlockMode) config["useSingleBlockMode"] = true;
-        if (EditorWidth is not null) config["maxPropertyWidth"] = EditorWidth;
-
+        var config = BlockConfiguration.Write(typeof(BlockListDataType), p => p.GetValue(this), BlockEditor.List);
         return new EditorRecipe(key, name, "Umbraco.BlockList", "Umb.PropertyEditorUi.BlockList", config, ValueStorageType.Ntext);
-    }
-
-    private static Dictionary<string, object> BuildBlockConfig(BlockDefinition block)
-    {
-        var elemAttr = block.ContentType.GetCustomAttribute<ElementTypeAttribute>()
-            ?? throw new InvalidOperationException($"BlockList block type '{block.ContentType.Name}' has no [ElementType] attribute.");
-
-        var cfg = new Dictionary<string, object> { ["contentElementTypeKey"] = elemAttr.Key };
-
-        if (block.SettingsType is not null)
-        {
-            var settingsAttr = block.SettingsType.GetCustomAttribute<ElementTypeAttribute>();
-            if (settingsAttr is not null)
-                cfg["settingsElementTypeKey"] = settingsAttr.Key;
-        }
-
-        if (block.Label is not null) cfg["label"] = block.Label;
-        if (block.OverlayEditorSize is not null) cfg["editorSize"] = block.OverlayEditorSize;
-        if (block.HideContentEditor) cfg["forceHideContentEditorInOverlay"] = true;
-        if (block.BackgroundColor is not null) cfg["backgroundColor"] = block.BackgroundColor;
-        if (block.IconColor is not null) cfg["iconColor"] = block.IconColor;
-        if (block.Thumbnail is not null) cfg["thumbnail"] = block.Thumbnail;
-
-        return cfg;
     }
 }

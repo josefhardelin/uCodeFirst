@@ -89,16 +89,19 @@ internal sealed class PreFlightValidator
                 if (blocks is null)
                     continue;
 
-                foreach (var block in blocks)
+                foreach (var blockType in BlockConfiguration.ElementTypes(blocks).Distinct())
                 {
-                    foreach (var blockType in new[] { block.ContentType, block.SettingsType }.OfType<Type>())
-                    {
-                        var elemAttr = blockType.GetCustomAttribute<ElementTypeAttribute>();
-                        if (elemAttr is null)
-                            errors.Add($"[{prop.DataType.GetType().Name}] on '{def.ClrType.FullName}.{prop.Alias}' references '{blockType.FullName}' which has no [ElementType] attribute.");
-                        else if (!scannedKeys.Contains(elemAttr.Key))
-                            errors.Add($"[{prop.DataType.GetType().Name}] on '{def.ClrType.FullName}.{prop.Alias}' references '{blockType.FullName}' which was not discovered in the scanned assembly set.");
-                    }
+                    var elemAttr = blockType.GetCustomAttribute<ElementTypeAttribute>();
+                    if (elemAttr is null)
+                        errors.Add($"[{prop.DataType.GetType().Name}] on '{def.ClrType.FullName}.{prop.Alias}' references '{blockType.FullName}' which has no [ElementType] attribute.");
+                    else if (!scannedKeys.Contains(elemAttr.Key))
+                        errors.Add($"[{prop.DataType.GetType().Name}] on '{def.ClrType.FullName}.{prop.Alias}' references '{blockType.FullName}' which was not discovered in the scanned assembly set.");
+                }
+
+                if (prop.DataType is BlockGridDataType grid)
+                {
+                    errors.AddRange(BlockConfiguration.Problems(grid.Blocks, grid.BlockGroups ?? [])
+                        .Select(problem => $"[{prop.DataType.GetType().Name}] on '{def.ClrType.FullName}.{prop.Alias}': {problem}"));
                 }
             }
         }

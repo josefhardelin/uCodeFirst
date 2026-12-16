@@ -10,8 +10,10 @@ public sealed class ContentBlocksList : BlockListDataType
 {
     public override BlockDefinition[] Blocks =>
     [
-        new() { ContentType = typeof(CallToActionBlock), Label = "{{title}}" }
+        new() { ContentType = typeof(CallToActionBlock), Label = "{umbValue: title}", OverlayEditorSize = OverlaySize.Medium }
     ];
 
-    public override bool InlineEditingMode => true;
+    public override BlockAmount? Amount => new() { Max = 10 };
+
+    public override bool? InlineEditingMode => true;
 }

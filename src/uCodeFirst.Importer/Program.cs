@@ -81,6 +81,19 @@ if (result.USyncTemplates.Count > 0)
 if (result.USyncDictionaryItems.Count > 0)
     Console.WriteLine($"  Dictionary/ DictionaryKeys.cs — {result.USyncDictionaryItems.Count} dictionary items (keys and hierarchy; translations stay in the backoffice)");
 
+var untypedBlocks = result.DataTypes.Where(d => d.Gaps.Count > 0).ToList();
+if (untypedBlocks.Count > 0)
+{
+    Console.WriteLine($"{Environment.NewLine}Block List/Grid data types left pass-through ({untypedBlocks.Count}) — parts of their configuration the typed");
+    Console.WriteLine("BlockListDataType/BlockGridDataType can't express yet. Report them so the typed base can cover them:");
+    foreach (var dataType in untypedBlocks)
+    {
+        Console.WriteLine($"  {dataType.ClassName} ('{dataType.Source.Name}', {dataType.Source.EditorAlias}):");
+        foreach (var gap in dataType.Gaps)
+            Console.WriteLine($"    - {gap}");
+    }
+}
+
 if (result.ContentTypesWithoutModel.Count > 0)
     Console.WriteLine($"{Environment.NewLine}Content types with no ModelsBuilder model (not imported): {string.Join(", ", result.ContentTypesWithoutModel)}");
 

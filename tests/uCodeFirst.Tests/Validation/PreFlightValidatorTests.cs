@@ -38,6 +38,30 @@ public class PreFlightValidatorTests
     [ElementType(Name: "Mismatched Element Fixture", Guid = "20000000-0000-0000-0000-000000000004")]
     private sealed class MismatchedElementFixture : BasePersonFixture { }
 
+    [ElementType(Name: "Block Fixture", Guid = "20000000-0000-0000-0000-000000000007")]
+    private sealed class BlockFixture { }
+
+    [ElementType(Name: "Undiscovered Block Fixture", Guid = "20000000-0000-0000-0000-000000000008")]
+    private sealed class UndiscoveredBlockFixture { }
+
+    private sealed class GridWithAreaAllowance : BlockGridDataType
+    {
+        public override BlockDefinition[] Blocks =>
+        [
+            new()
+            {
+                ContentType = typeof(BlockFixture),
+                Areas = [new() { Key = "21000000-0000-0000-0000-000000000001", Alias = "main", SpecifiedAllowance = [new() { ContentType = typeof(UndiscoveredBlockFixture) }] }]
+            }
+        ];
+    }
+
+    private sealed class GridWithUndeclaredGroup : BlockGridDataType
+    {
+        public override BlockDefinition[] Blocks =>
+            [new() { ContentType = typeof(BlockFixture), Group = new() { Name = "Layout", Key = "21000000-0000-0000-0000-000000000002" } }];
+    }
+
     private static PropertyDefinition Property(string alias, string group = "Content") =>
         new(Alias: alias, Name: alias, GroupName: group, SortOrder: 0, Mandatory: false, Description: null, DataType: new TextString(), VariesByCulture: false);
 
@@ -614,5 +638,27 @@ public class PreFlightValidatorTests
         };
 
         Assert.That(new PreFlightValidator().Validate([def]), Has.Some.Contains("IsGroup = true"));
+    }
+
+    // --- Block List/Grid references ----------------------------------------------------------------
+
+    [Test]
+    public void BlockGrid_AreaAllowanceForAnUndiscoveredElementType_ProducesError()
+    {
+        var block = Definition(typeof(BlockFixture), "blockFixture", Guid.Parse("20000000-0000-0000-0000-000000000007"), isElement: true);
+        var page = Definition(typeof(ValidChildFixture), "page", Guid.NewGuid(), [Property("grid", new GridWithAreaAllowance())]);
+
+        Assert.That(new PreFlightValidator().Validate([block, page]),
+            Has.One.Contains(nameof(UndiscoveredBlockFixture)).And.Contains("not discovered"));
+    }
+
+    [Test]
+    public void BlockGrid_BlockInAnUndeclaredGroup_ProducesError()
+    {
+        var block = Definition(typeof(BlockFixture), "blockFixture", Guid.Parse("20000000-0000-0000-0000-000000000007"), isElement: true);
+        var page = Definition(typeof(ValidChildFixture), "page", Guid.NewGuid(), [Property("grid", new GridWithUndeclaredGroup())]);
+
+        Assert.That(new PreFlightValidator().Validate([block, page]),
+            Has.One.Contains("group 'Layout'").And.Contains("isn't one of BlockGroups"));
     }
 }

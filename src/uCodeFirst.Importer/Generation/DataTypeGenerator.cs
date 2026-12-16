@@ -12,16 +12,18 @@ namespace uCodeFirst.Importer.Generation;
 
 /// <param name="Source">The uSync data type.</param>
 /// <param name="ClassName">The generated attribute class, e.g. <c>ImageDAMPickerDataType</c>.</param>
-/// <param name="TypedBase">The uCodeFirst base it derives from, when its defaults reproduce the uSync configuration exactly; null for <see cref="PassThroughDataType"/>.</param>
+/// <param name="TypedBase">The uCodeFirst base it derives from, when it reproduces the uSync configuration exactly; null for <see cref="PassThroughDataType"/>.</param>
 /// <param name="Code">The generated file's contents.</param>
-internal sealed record GeneratedDataType(USyncDataType Source, string ClassName, Type? TypedBase, string Code);
+/// <param name="Gaps">For a Block List/Grid left pass-through: what in its configuration the typed base can't express, one line each.</param>
+internal sealed record GeneratedDataType(USyncDataType Source, string ClassName, Type? TypedBase, string Code, IReadOnlyList<string> Gaps);
 
 /// <summary>
 /// Turns uSync data types into <c>[DataType]</c> attribute classes keyed by the same GUID. A data type whose
 /// editor, UI and configuration are exactly what one of uCodeFirst's ready-made editors produces by default
-/// derives from that editor's typed base (<c>TextStringDataType</c>, ...); everything else — package editors,
-/// any non-default configuration — becomes a <see cref="PassThroughDataType"/> carrying the uSync configuration
-/// verbatim. Either way, sync finds nothing to change in the data type afterwards.
+/// derives from that editor's typed base (<c>TextStringDataType</c>, ...), and a Block List/Grid whose configuration
+/// the typed block base can express becomes a subclass of it (<see cref="BlockDataTypeGenerator"/>); everything
+/// else — package editors, any other non-default configuration — becomes a <see cref="PassThroughDataType"/>
+/// carrying the uSync configuration verbatim. Either way, sync finds nothing to change in the data type afterwards.
 /// </summary>
 internal sealed class DataTypeGenerator
 {
@@ -47,11 +49,16 @@ internal sealed class DataTypeGenerator
 
     private readonly string _namespace;
     private readonly string _newLine;
+    private readonly BlockDataTypeGenerator _blocks;
 
-    public DataTypeGenerator(string @namespace, string newLine = "\n")
+    /// <param name="namespace">Namespace of the generated classes.</param>
+    /// <param name="newLine">Line ending for the generated code.</param>
+    /// <param name="elementClasses">Element type key → the full name of its model class, for the blocks of a typed Block List/Grid.</param>
+    public DataTypeGenerator(string @namespace, string newLine = "\n", IReadOnlyDictionary<Guid, string>? elementClasses = null)
     {
         _namespace = @namespace;
         _newLine = newLine;
+        _blocks = new BlockDataTypeGenerator(elementClasses ?? new Dictionary<Guid, string>(), _serializer, newLine);
     }
 
     public IReadOnlyList<GeneratedDataType> Generate(IEnumerable<USyncDataType> dataTypes)
@@ -62,8 +69,9 @@ internal sealed class DataTypeGenerator
         foreach (var dataType in dataTypes.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Key))
         {
             var className = UniqueClassName(dataType.Name, usedNames);
-            var typedBase = FindTypedBase(dataType);
-            result.Add(new GeneratedDataType(dataType, className, typedBase, Render(dataType, className, typedBase)));
+            var block = _blocks.Generate(dataType);
+            var typedBase = block is not null ? block.Base : FindTypedBase(dataType);
+            result.Add(new GeneratedDataType(dataType, className, typedBase, Render(dataType, className, typedBase, block), block?.Gaps ?? []));
         }
 
         return result;
@@ -117,12 +125,20 @@ internal sealed class DataTypeGenerator
         return null;
     }
 
-    private string Render(USyncDataType dataType, string className, Type? typedBase)
+    private string Render(USyncDataType dataType, string className, Type? typedBase, TypedBlockEditor? block)
     {
         var nl = _newLine;
         var code = new StringBuilder();
         code.Append("// Imported by uCodeFirst.Importer from ").Append(Path.GetFileName(dataType.SourceFile)).Append(nl);
         code.Append("// This file is now the data type's source of truth. Re-running the importer overwrites it.").Append(nl);
+        if (block is { Gaps.Count: > 0 })
+        {
+            code.Append("// Raw configuration, not a typed ").Append(dataType.EditorAlias == "Umbraco.BlockGrid" ? nameof(BlockGridDataType) : nameof(BlockListDataType))
+                .Append(": the typed base can't express all of it yet —").Append(nl);
+            foreach (var gap in block.Gaps)
+                code.Append("//   ").Append(gap).Append(nl);
+        }
+
         code.Append("#nullable enable").Append(nl);
         code.Append("using uCodeFirst.Attributes;").Append(nl).Append(nl);
         code.Append("namespace ").Append(_namespace).Append(';').Append(nl).Append(nl);
@@ -132,7 +148,7 @@ internal sealed class DataTypeGenerator
         if (typedBase is not null)
         {
             code.Append("public sealed class ").Append(className).Append(" : global::").Append(typedBase.FullName).Append(nl);
-            code.Append('{').Append(nl).Append('}').Append(nl);
+            code.Append('{').Append(nl).Append(block?.Members ?? "").Append('}').Append(nl);
             return code.ToString();
         }
 

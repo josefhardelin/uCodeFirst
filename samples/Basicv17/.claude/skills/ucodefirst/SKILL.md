@@ -71,7 +71,10 @@ expressed as C# attributes in this specific library, and this project's own conv
    — add `using uCodeFirst.DataTypes.Bases;` alongside `using uCodeFirst.DataTypes;` when subclassing one.
    See `Models/DataTypes/*.cs` for the pattern (e.g. `ContentBlocksList : BlockListDataType`,
    `PrioritySlider : SliderDataType`). For an editor with no `*DataType` base, subclass
-   `PassThroughDataType` (same namespace) — see `Models/DataTypes/EmailAddress.cs`.
+   `PassThroughDataType` (same namespace) — see `Models/DataTypes/EmailAddress.cs`. Block List/Grid
+   settings (`BlockDefinition`, `BlockGroup`, areas — `ContentBlocksGrid.cs` shows them all) are written
+   exactly as set: set only what the request asks for, since a null setting is left to Umbraco's default.
+   Block labels use Umbraco 14+ syntax: `"{umbValue: title}"`.
 7. **`[AllowedChildren]` targets must themselves carry `[DocumentType]`/`[ElementType]`** — sync's
    pre-flight validation rejects dangling references before touching the database.
 8. **Not every document type needs a template.** Data-only or composition-only content types can skip

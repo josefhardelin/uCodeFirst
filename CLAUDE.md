@@ -58,6 +58,13 @@ configuration, optional storage type). The abstract `*DataType` bases live in `u
 the ready-made wrappers in `uCodeFirst.DataTypes`. Adding a built-in editor means adding a base + wrapper pair;
 `PassThroughDataType` covers any other editor from raw configuration JSON.
 
+Block List/Grid settings are the exception to hand-written dictionaries: each property of the block bases and their
+records (`BlockDefinition`, `BlockGroup`, `BlockGridArea`, ...) carries an internal `[ConfigKey("jsonKey")]`, and
+`BlockConfiguration` writes them generically (null = key left out). The importer's `BlockDataTypeGenerator` reads uSync
+configuration back through the same attributes, so when it reports a gap (`blocks[3].hideContentEditor: no typed
+setting for it`), closing it is one new `[ConfigKey]` property — plus a value case in the reader/writer only for a new
+value shape.
+
 ### Compositions
 
 Compositions are modelled as C# interfaces marked with `[CompositionType]` (which can itself vary by culture / be an element type). A document/element type class implements those interfaces to inherit the composition. The scanner excludes interface properties from the implementing class's own property list to avoid duplication.
